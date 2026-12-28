@@ -7,7 +7,8 @@ cd "$ROOT"
 URL="${1:-http://127.0.0.1:3000}"
 APPROVAL="${2:-}"
 
-python - "$URL" "$APPROVAL" <<'PY'
+PYTHON_BIN="${OPENMYTHOS_PYTHON:-$(command -v python3 || command -v python)}"
+"$PYTHON_BIN" - "$URL" "$APPROVAL" <<'PY'
 import importlib.util
 import json
 import sys

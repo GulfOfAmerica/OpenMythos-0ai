@@ -145,7 +145,38 @@ def cmd_info(args: argparse.Namespace) -> int:
     return 0
 
 
+def _validate_smoke_args(args: argparse.Namespace) -> None:
+    positive_fields = (
+        "vocab_size",
+        "dim",
+        "hidden_dim",
+        "layers",
+        "heads",
+        "kv_heads",
+        "max_seq_len",
+        "seq_len",
+        "batch_size",
+    )
+    for field in positive_fields:
+        val = getattr(args, field, None)
+        if val is None or val <= 0:
+            raise ValueError(f"--{field.replace('_', '-')} must be a positive integer (got {val})")
+    if args.max_new_tokens < 0:
+        raise ValueError(f"--max-new-tokens must be >= 0 (got {args.max_new_tokens})")
+    if args.seq_len > args.max_seq_len:
+        raise ValueError(
+            f"--seq-len ({args.seq_len}) must be <= --max-seq-len ({args.max_seq_len})"
+        )
+    if args.dim % args.heads != 0:
+        raise ValueError(f"--dim ({args.dim}) must be divisible by --heads ({args.heads})")
+    if args.heads % args.kv_heads != 0:
+        raise ValueError(
+            f"--heads ({args.heads}) must be divisible by --kv-heads ({args.kv_heads})"
+        )
+
+
 def cmd_smoke(args: argparse.Namespace) -> int:
+    _validate_smoke_args(args)
     device = _safe_device(args.device)
 
     cls_name, cls = _select_model_class(args.model_class)

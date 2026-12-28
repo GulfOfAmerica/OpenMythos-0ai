@@ -1,3 +1,5 @@
+[![OpenMythos CI](https://github.com/GulfOfAmerica/OpenMythos-0ai/actions/workflows/ci.yml/badge.svg)](https://github.com/GulfOfAmerica/OpenMythos-0ai/actions/workflows/ci.yml)
+
 # OpenMythos
 
 <p align="left">
@@ -438,3 +440,14 @@ If you use OpenMythos in your research or build on this work, please cite:
 ## License
 
 MIT License — Copyright (c) 2026 Kye Gomez. See [`LICENSE`](LICENSE) for the full text.
+
+
+## Verification & Tests
+
+```bash
+python3 -m pip install -r requirements.txt
+python3 -m pip install -e . ruff
+ruff check --select E9,F63,F7,F82 open_mythos mcp tests
+pytest -q
+./lab/scripts/readiness-check
+```

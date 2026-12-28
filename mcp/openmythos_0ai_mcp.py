@@ -8,7 +8,7 @@ import subprocess
 import re
 
 REDACT_PATTERNS = [
-    re.compile(r"(?i)(token|secret|password|passwd|api[_-]?key|authorization)[=:]\S+"),
+    re.compile(r"(?i)(token|secret|password|passwd|api[_-]?key|authorization)[=:]\s*(?:Bearer\s+|Basic\s+)?\S+"),
     re.compile(r"gh[pousr]_[A-Za-z0-9_]{20,}"),
     re.compile(r"sk-[A-Za-z0-9]{20,}"),
 ]
@@ -39,7 +39,17 @@ mcp = FastMCP("openmythos-0ai-kali")
 
 REPO = pathlib.Path(os.environ.get("OPENMYTHOS_REPO", str(pathlib.Path.home() / "OpenMythos-0ai"))).resolve()
 PYTHON = os.environ.get("OPENMYTHOS_PYTHON", sys.executable)
-TIMEOUT = int(os.environ.get("OPENMYTHOS_TIMEOUT", "90"))
+def _parse_timeout(raw: str | None, default: int = 90) -> int:
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+        return value if value > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+TIMEOUT = _parse_timeout(os.environ.get("OPENMYTHOS_TIMEOUT"), 90)
 
 
 AUDIT_LOG = REPO / "lab_audit" / "logs" / "mcp_audit.jsonl"
@@ -71,7 +81,20 @@ def validate_local_target(target: str) -> Dict[str, Any]:
     This deliberately blocks public IPs, private LAN ranges, and domains until
     the lab policy is expanded deliberately.
     """
-    target = str(target).strip()
+    raw_target = str(target)
+    if any(ch in raw_target for ch in ("\r", "\n", "\x00")):
+        return {
+            "ok": False,
+            "target": raw_target.strip(),
+            "reason": "blocked: target contains disallowed control characters",
+        }
+    target = raw_target.strip().lower()
+    if not target:
+        return {
+            "ok": False,
+            "target": target,
+            "reason": "blocked: empty target",
+        }
 
     if target in LOCAL_ALLOWED_HOSTS:
         return {
@@ -108,7 +131,14 @@ def validate_local_url(url: str) -> Dict[str, Any]:
     """
     Permit only HTTP(S) URLs whose hostname resolves to the local-only policy.
     """
-    url = str(url).strip()
+    raw_url = str(url)
+    if any(ch in raw_url for ch in ("\r", "\n", "\x00")):
+        return {
+            "ok": False,
+            "url": raw_url.strip(),
+            "reason": "blocked: URL contains disallowed control characters",
+        }
+    url = raw_url.strip()
     parsed = urlparse(url)
 
     if parsed.scheme not in {"http", "https"}:
@@ -118,11 +148,29 @@ def validate_local_url(url: str) -> Dict[str, Any]:
             "reason": "blocked: only http/https URLs are allowed",
         }
 
+    if parsed.username is not None or parsed.password is not None:
+        return {
+            "ok": False,
+            "url": url,
+            "reason": "blocked: embedded credentials in URL are not allowed",
+        }
+
     if not parsed.hostname:
         return {
             "ok": False,
             "url": url,
             "reason": "blocked: URL has no hostname",
+        }
+
+    try:
+        port = parsed.port
+    except ValueError:
+        return {
+            "ok": False,
+            "url": url,
+            "scheme": parsed.scheme,
+            "hostname": parsed.hostname,
+            "reason": "blocked: invalid port in URL",
         }
 
     target_validation = validate_local_target(parsed.hostname)
@@ -133,7 +181,7 @@ def validate_local_url(url: str) -> Dict[str, Any]:
             "url": url,
             "scheme": parsed.scheme,
             "hostname": parsed.hostname,
-            "port": parsed.port,
+            "port": port,
             "target_validation": target_validation,
             "reason": "blocked: URL hostname is outside local-only policy",
         }
@@ -143,7 +191,7 @@ def validate_local_url(url: str) -> Dict[str, Any]:
         "url": url,
         "scheme": parsed.scheme,
         "hostname": parsed.hostname,
-        "port": parsed.port,
+        "port": port,
         "path": parsed.path or "/",
         "target_validation": target_validation,
         "reason": "URL allowed by local-only policy",

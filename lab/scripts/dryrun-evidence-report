@@ -55,7 +55,8 @@ tail -n 300 lab_audit/logs/mcp_audit.jsonl > "$OUT/mcp_audit_tail.jsonl" 2>/dev/
   ss -ltnp | grep 3000 || true
 } > "$OUT/docker_state.txt"
 
-python - "$OUT" "$URL" <<'PY'
+PYTHON_BIN="${OPENMYTHOS_PYTHON:-$(command -v python3 || command -v python)}"
+"$PYTHON_BIN" - "$OUT" "$URL" <<'PY'
 import json
 import sys
 from pathlib import Path

@@ -7,7 +7,8 @@ cd "$ROOT"
 URL="${1:-http://127.0.0.1:3000}"
 APPROVAL="${2:-}"
 
-python - "$URL" "$APPROVAL" <<'PY'
+PYTHON_BIN="${OPENMYTHOS_PYTHON:-$(command -v python3 || command -v python)}"
+"$PYTHON_BIN" - "$URL" "$APPROVAL" <<'PY'
 import importlib.util
 import json
 import sys
@@ -104,6 +105,10 @@ max_requests = max(1, min(max_requests, 10))
 planned_cases = benign_candidates[:max_requests]
 
 parsed = urlparse(url)
+try:
+    safe_port = parsed.port
+except ValueError:
+    safe_port = None
 
 result = {
     "ok": False,
@@ -132,7 +137,7 @@ result = {
     "target": {
         "scheme": parsed.scheme,
         "hostname": parsed.hostname,
-        "port": parsed.port,
+        "port": safe_port,
         "path": parsed.path or "/",
     },
     "planned_case_count": len(planned_cases),

@@ -6,7 +6,8 @@ cd "$ROOT"
 
 mkdir -p lab/release
 
-python - <<'PY'
+PYTHON_BIN="${OPENMYTHOS_PYTHON:-$(command -v python3 || command -v python)}"
+"$PYTHON_BIN" - <<'PY'
 import json
 import subprocess
 from datetime import datetime, timezone

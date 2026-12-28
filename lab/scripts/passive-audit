@@ -13,7 +13,8 @@ if ! curl -fsS -I --max-time 10 http://127.0.0.1:3000 >/dev/null; then
   exit 2
 fi
 
-python - <<'PY'
+PYTHON_BIN="${OPENMYTHOS_PYTHON:-$(command -v python3 || command -v python)}"
+"$PYTHON_BIN" - <<'PY'
 import importlib.util
 from pathlib import Path
 

@@ -6,7 +6,8 @@ cd "$ROOT"
 
 REPORT="${1:-lab/reports/latest_lab_report.json}"
 
-python - "$REPORT" <<'PY'
+PYTHON_BIN="${OPENMYTHOS_PYTHON:-$(command -v python3 || command -v python)}"
+"$PYTHON_BIN" - "$REPORT" <<'PY'
 import json
 import sys
 from pathlib import Path
