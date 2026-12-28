@@ -53,3 +53,5 @@ __all__ = [
     "get_vocab_size",
     "MythosTokenizer",
 ]
+
+__version__ = "0.6.0"

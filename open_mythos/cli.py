@@ -143,17 +143,42 @@ def _resolve_format(args: argparse.Namespace) -> str:
     return getattr(args, "format", "text") or "text"
 
 
-def _emit_output(text: str, output_path: str | None) -> None:
+class OutputWriteError(Exception):
+    """Raised when --output cannot be written safely."""
+
+
+def _emit_output(
+    text: str, output_path: str | None, force: bool = False
+) -> None:
     if output_path:
-        Path(output_path).write_text(text, encoding="utf-8")
+        path = Path(output_path)
+        if path.exists() and not force:
+            raise OutputWriteError(
+                f"output file {output_path} already exists; pass --force to overwrite it"
+            )
+        try:
+            path.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            raise OutputWriteError(
+                f"cannot write output file {output_path}: {exc.strerror or exc}"
+            ) from exc
     else:
         print(text, end="")
+
+
+def _emit(args: argparse.Namespace, text: str) -> None:
+    _emit_output(text, getattr(args, "output", None), bool(getattr(args, "force", False)))
+
+
+def _package_version() -> str:
+    return getattr(open_mythos, "__version__", "unknown")
 
 
 def cmd_info(args: argparse.Namespace) -> int:
     classes = _model_classes()
     fmt = _resolve_format(args)
     payload: dict[str, Any] = {
+        "version": _package_version(),
         "package_path": getattr(open_mythos, "__file__", "unknown"),
         "main_module": om.__file__,
         "torch_version": torch.__version__,
@@ -166,21 +191,23 @@ def cmd_info(args: argparse.Namespace) -> int:
     }
 
     if fmt == "json":
-        _emit_output(json.dumps(payload, indent=2) + "\n", getattr(args, "output", None))
+        _emit(args, json.dumps(payload, indent=2) + "\n")
         return 0 if classes else 1
 
     if fmt == "markdown":
         lines = [
             "# OpenMythos Package Info",
             "",
+            "- **Version:** " + chr(96) + str(payload["version"]) + chr(96),
             f"- **PyTorch:** `{payload['torch_version']}` (CUDA: `{payload['cuda_available']}`)",
             f"- **Model Classes ({len(classes)}):** "
             + (", ".join(f"`{c['name']}`" for c in payload["model_classes"]) or "none"),
         ]
-        _emit_output("\n".join(lines) + "\n", getattr(args, "output", None))
+        _emit(args, "\n".join(lines) + "\n")
         return 0 if classes else 1
 
     print("[+] open_mythos package loaded")
+    print("[+] version: " + str(payload["version"]))
     print(f"[+] package path: {payload['package_path']}")
     print(f"[+] main module: {payload['main_module']}")
     print(f"[+] torch: {payload['torch_version']}")
@@ -209,7 +236,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         rendered = render_doctor_markdown(report)
     else:
         rendered = render_doctor_text(report)
-    _emit_output(rendered, args.output)
+    _emit(args, rendered)
     return 0 if report["ok"] else 1
 
 
@@ -331,7 +358,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             rendered = json.dumps(result, indent=2) + "\n"
         else:
             rendered = render_smoke_markdown(result)
-        _emit_output(rendered, getattr(args, "output", None))
+        _emit(args, rendered)
         return 0
 
     print("[+] OpenMythos smoke test completed")
@@ -356,12 +383,90 @@ def _add_export_args(subparser: argparse.ArgumentParser) -> None:
         default=None,
         help="Optional file path to write formatted output",
     )
+    subparser.add_argument(
+        "--force",
+        action="store_true",
+        help="Allow --output to overwrite an existing file",
+    )
+
+
+_VARIANT_NAMES = (
+    "mythos_1b",
+    "mythos_3b",
+    "mythos_10b",
+    "mythos_50b",
+    "mythos_100b",
+    "mythos_500b",
+    "mythos_1t",
+)
+
+_VARIANT_FIELDS = (
+    "dim",
+    "n_heads",
+    "n_kv_heads",
+    "max_seq_len",
+    "max_loop_iters",
+    "prelude_layers",
+    "coda_layers",
+    "attn_type",
+    "n_experts",
+    "n_experts_per_tok",
+    "vocab_size",
+)
+
+
+def _collect_variants() -> list[dict[str, Any]]:
+    from open_mythos import variants as variant_module
+
+    rows: list[dict[str, Any]] = []
+    for name in _VARIANT_NAMES:
+        factory = getattr(variant_module, name, None)
+        if factory is None:
+            continue
+        cfg = factory()
+        row: dict[str, Any] = {"name": name}
+        for field in _VARIANT_FIELDS:
+            if hasattr(cfg, field):
+                row[field] = getattr(cfg, field)
+        rows.append(row)
+    return rows
+
+
+def cmd_variants(args: argparse.Namespace) -> int:
+    """List the pre-configured model variants and their key hyperparameters."""
+    rows = _collect_variants()
+    fmt = _resolve_format(args)
+    if fmt == "json":
+        _emit(args, json.dumps({"version": _package_version(), "variants": rows}, indent=2) + "\n")
+        return 0 if rows else 1
+    columns = ["name", *[f for f in _VARIANT_FIELDS if rows and f in rows[0]]]
+    if fmt == "markdown":
+        lines = [
+            "# OpenMythos Model Variants",
+            "",
+            "| " + " | ".join(columns) + " |",
+            "|" + "|".join("---" for _ in columns) + "|",
+        ]
+        for row in rows:
+            lines.append("| " + " | ".join(str(row.get(c, "")) for c in columns) + " |")
+        _emit(args, "\n".join(lines) + "\n")
+        return 0 if rows else 1
+    widths = {c: max(len(c), *(len(str(r.get(c, ""))) for r in rows)) for c in columns} if rows else {}
+    print("  ".join(c.ljust(widths[c]) for c in columns))
+    for row in rows:
+        print("  ".join(str(row.get(c, "")).ljust(widths[c]) for c in columns))
+    return 0 if rows else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="openmythos",
         description="OpenMythos local model runner",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version="openmythos " + _package_version(),
     )
 
     sub = parser.add_subparsers(dest="command")
@@ -381,6 +486,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_export_args(p_doctor)
     p_doctor.set_defaults(func=cmd_doctor)
+
+    p_variants = sub.add_parser(
+        "variants", help="List pre-configured model variants (1B to 1T) and key hyperparameters"
+    )
+    _add_export_args(p_variants)
+    p_variants.set_defaults(func=cmd_variants)
 
     p_smoke = sub.add_parser("smoke", help="Run a small local forward/generate smoke test")
     p_smoke.add_argument("--model-class", default=None, help="Specific model class name")
@@ -411,6 +522,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         return args.func(args)
+    except OutputWriteError as exc:
+        print("[!] openmythos: " + str(exc), file=sys.stderr)
+        return 2
     except Exception as exc:
         print(f"[!] openmythos failed: {exc}", file=sys.stderr)
         return 1

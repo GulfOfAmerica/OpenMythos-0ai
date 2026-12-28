@@ -413,4 +413,12 @@ openmythos doctor --endpoint http://127.0.0.1:8000 --format markdown --output do
 openmythos info --json
 openmythos smoke --json
 openmythos smoke --format markdown --output smoke-report.md
+openmythos smoke --format markdown --output smoke-report.md --force   # overwrite an existing file
+
+# Version and model variant listing
+openmythos --version
+openmythos variants
+openmythos variants --json
 ```
+
+`--output` will not overwrite an existing file unless `--force` is passed.
