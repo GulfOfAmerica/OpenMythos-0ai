@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_version_matches_release_and_pyproject():
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert open_mythos.__version__ == "0.6.0"
+    assert open_mythos.__version__ == "0.7.0"
     assert pyproject["tool"]["poetry"]["version"] == open_mythos.__version__
 
 
@@ -21,17 +21,17 @@ def test_cli_version_flag(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
-    assert capsys.readouterr().out.strip() == "openmythos 0.6.0"
+    assert capsys.readouterr().out.strip() == "openmythos 0.7.0"
 
 
 def test_info_json_includes_version(capsys):
     assert main(["info", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["version"] == "0.6.0"
+    assert json.loads(capsys.readouterr().out)["version"] == "0.7.0"
 
 
 def test_info_text_includes_version(capsys):
     assert main(["info"]) == 0
-    assert "version: 0.6.0" in capsys.readouterr().out
+    assert "version: 0.7.0" in capsys.readouterr().out
 
 
 def test_variants_text_lists_all_presets(capsys):
@@ -45,7 +45,7 @@ def test_variants_text_lists_all_presets(capsys):
 def test_variants_json(capsys):
     assert main(["variants", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["version"] == "0.6.0"
+    assert data["version"] == "0.7.0"
     assert len(data["variants"]) == 7
     first = data["variants"][0]
     assert first["name"] == "mythos_1b"
