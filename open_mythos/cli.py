@@ -2,13 +2,22 @@ from __future__ import annotations
 
 import argparse
 import inspect
+import json
 import sys
+import time
+from pathlib import Path
 from typing import Any
 
 import torch
 
 import open_mythos
 import open_mythos.main as om
+from open_mythos.diagnostics import (
+    collect_doctor_report,
+    render_doctor_markdown,
+    render_doctor_text,
+    render_smoke_markdown,
+)
 
 
 def _model_classes() -> list[tuple[str, type]]:
@@ -41,9 +50,12 @@ def _select_model_class(name: str | None = None) -> tuple[str, type]:
     return classes[0]
 
 
-def _safe_device(requested: str) -> torch.device:
+def _safe_device(requested: str, quiet: bool = False) -> torch.device:
     if requested.startswith("cuda") and not torch.cuda.is_available():
-        print("[!] CUDA requested but no CUDA GPU/runtime is available; falling back to CPU")
+        if not quiet:
+            print(
+                "[!] CUDA requested but no CUDA GPU/runtime is available; falling back to CPU"
+            )
         return torch.device("cpu")
     return torch.device(requested)
 
@@ -57,7 +69,7 @@ def _filtered_kwargs(callable_obj: Any, candidates: dict[str, Any]) -> dict[str,
     }
 
 
-def _build_config(args: argparse.Namespace) -> Any:
+def _build_config(args: argparse.Namespace, quiet: bool = False) -> Any:
     if not hasattr(om, "MythosConfig"):
         raise RuntimeError("OpenMythos requires cfg, but MythosConfig was not found")
 
@@ -83,21 +95,22 @@ def _build_config(args: argparse.Namespace) -> Any:
 
     kwargs = _filtered_kwargs(cfg_cls, candidates)
 
-    print(f"[+] config class: MythosConfig{inspect.signature(cfg_cls)}")
-    print(f"[+] config kwargs: {kwargs}")
+    if not quiet:
+        print(f"[+] config class: MythosConfig{inspect.signature(cfg_cls)}")
+        print(f"[+] config kwargs: {kwargs}")
 
     return cfg_cls(**kwargs)
 
 
-def _build_model(cls: type, args: argparse.Namespace) -> Any:
+def _build_model(cls: type, args: argparse.Namespace, quiet: bool = False) -> Any:
     sig = inspect.signature(cls)
 
     if "cfg" in sig.parameters:
-        cfg = _build_config(args)
+        cfg = _build_config(args, quiet=quiet)
         return cls(cfg)
 
     if "config" in sig.parameters:
-        cfg = _build_config(args)
+        cfg = _build_config(args, quiet=quiet)
         return cls(config=cfg)
 
     candidates: dict[str, Any] = {
@@ -119,21 +132,63 @@ def _build_model(cls: type, args: argparse.Namespace) -> Any:
     }
 
     kwargs = _filtered_kwargs(cls, candidates)
-    print(f"[+] model kwargs: {kwargs}")
+    if not quiet:
+        print(f"[+] model kwargs: {kwargs}")
     return cls(**kwargs)
 
 
+def _resolve_format(args: argparse.Namespace) -> str:
+    if getattr(args, "json_output", False):
+        return "json"
+    return getattr(args, "format", "text") or "text"
+
+
+def _emit_output(text: str, output_path: str | None) -> None:
+    if output_path:
+        Path(output_path).write_text(text, encoding="utf-8")
+    else:
+        print(text, end="")
+
+
 def cmd_info(args: argparse.Namespace) -> int:
+    classes = _model_classes()
+    fmt = _resolve_format(args)
+    payload: dict[str, Any] = {
+        "package_path": getattr(open_mythos, "__file__", "unknown"),
+        "main_module": om.__file__,
+        "torch_version": torch.__version__,
+        "cuda_available": bool(torch.cuda.is_available()),
+        "has_mythos_config": hasattr(om, "MythosConfig"),
+        "model_classes": [
+            {"name": name, "signature": str(inspect.signature(cls))}
+            for name, cls in classes
+        ],
+    }
+
+    if fmt == "json":
+        _emit_output(json.dumps(payload, indent=2) + "\n", getattr(args, "output", None))
+        return 0 if classes else 1
+
+    if fmt == "markdown":
+        lines = [
+            "# OpenMythos Package Info",
+            "",
+            f"- **PyTorch:** `{payload['torch_version']}` (CUDA: `{payload['cuda_available']}`)",
+            f"- **Model Classes ({len(classes)}):** "
+            + (", ".join(f"`{c['name']}`" for c in payload["model_classes"]) or "none"),
+        ]
+        _emit_output("\n".join(lines) + "\n", getattr(args, "output", None))
+        return 0 if classes else 1
+
     print("[+] open_mythos package loaded")
-    print(f"[+] package path: {getattr(open_mythos, '__file__', 'unknown')}")
-    print(f"[+] main module: {om.__file__}")
-    print(f"[+] torch: {torch.__version__}")
-    print(f"[+] cuda available: {torch.cuda.is_available()}")
+    print(f"[+] package path: {payload['package_path']}")
+    print(f"[+] main module: {payload['main_module']}")
+    print(f"[+] torch: {payload['torch_version']}")
+    print(f"[+] cuda available: {payload['cuda_available']}")
 
     if hasattr(om, "MythosConfig"):
         print(f"[+] config: MythosConfig{inspect.signature(om.MythosConfig)}")
 
-    classes = _model_classes()
     if not classes:
         print("[!] No OpenMythos model classes discovered")
         return 1
@@ -143,6 +198,19 @@ def cmd_info(args: argparse.Namespace) -> int:
         print(f"    {name}{inspect.signature(cls)}")
 
     return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    report = collect_doctor_report(endpoint_url=args.endpoint)
+    fmt = _resolve_format(args)
+    if fmt == "json":
+        rendered = json.dumps(report, indent=2) + "\n"
+    elif fmt == "markdown":
+        rendered = render_doctor_markdown(report)
+    else:
+        rendered = render_doctor_text(report)
+    _emit_output(rendered, args.output)
+    return 0 if report["ok"] else 1
 
 
 def _validate_smoke_args(args: argparse.Namespace) -> None:
@@ -160,7 +228,9 @@ def _validate_smoke_args(args: argparse.Namespace) -> None:
     for field in positive_fields:
         val = getattr(args, field, None)
         if val is None or val <= 0:
-            raise ValueError(f"--{field.replace('_', '-')} must be a positive integer (got {val})")
+            raise ValueError(
+                f"--{field.replace('_', '-')} must be a positive integer (got {val})"
+            )
     if args.max_new_tokens < 0:
         raise ValueError(f"--max-new-tokens must be >= 0 (got {args.max_new_tokens})")
     if args.seq_len > args.max_seq_len:
@@ -168,7 +238,9 @@ def _validate_smoke_args(args: argparse.Namespace) -> None:
             f"--seq-len ({args.seq_len}) must be <= --max-seq-len ({args.max_seq_len})"
         )
     if args.dim % args.heads != 0:
-        raise ValueError(f"--dim ({args.dim}) must be divisible by --heads ({args.heads})")
+        raise ValueError(
+            f"--dim ({args.dim}) must be divisible by --heads ({args.heads})"
+        )
     if args.heads % args.kv_heads != 0:
         raise ValueError(
             f"--heads ({args.heads}) must be divisible by --kv-heads ({args.kv_heads})"
@@ -177,15 +249,19 @@ def _validate_smoke_args(args: argparse.Namespace) -> None:
 
 def cmd_smoke(args: argparse.Namespace) -> int:
     _validate_smoke_args(args)
-    device = _safe_device(args.device)
+    fmt = _resolve_format(args)
+    structured = fmt in ("json", "markdown")
+    t0 = time.perf_counter()
 
+    device = _safe_device(args.device, quiet=structured)
     cls_name, cls = _select_model_class(args.model_class)
 
-    print(f"[+] selected model class: {cls_name}")
-    print(f"[+] constructor: {cls_name}{inspect.signature(cls)}")
-    print(f"[+] device: {device}")
+    if not structured:
+        print(f"[+] selected model class: {cls_name}")
+        print(f"[+] constructor: {cls_name}{inspect.signature(cls)}")
+        print(f"[+] device: {device}")
 
-    model = _build_model(cls, args).to(device)
+    model = _build_model(cls, args, quiet=structured).to(device)
     model.eval()
 
     x = torch.randint(
@@ -196,7 +272,8 @@ def cmd_smoke(args: argparse.Namespace) -> int:
         device=device,
     )
 
-    print(f"[+] input shape: {tuple(x.shape)}")
+    if not structured:
+        print(f"[+] input shape: {tuple(x.shape)}")
 
     with torch.no_grad():
         out = model(x)
@@ -210,9 +287,14 @@ def cmd_smoke(args: argparse.Namespace) -> int:
     else:
         primary = out
 
-    print(f"[+] forward output type: {type(out).__name__}")
-    if hasattr(primary, "shape"):
-        print(f"[+] forward output shape: {tuple(primary.shape)}")
+    forward_shape = list(primary.shape) if hasattr(primary, "shape") else None
+    generate_shape = None
+    generated_tokens = None
+
+    if not structured:
+        print(f"[+] forward output type: {type(out).__name__}")
+        if forward_shape is not None:
+            print(f"[+] forward output shape: {tuple(forward_shape)}")
 
     if hasattr(model, "generate"):
         seed = x[:, : min(4, args.seq_len)]
@@ -222,13 +304,58 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             except TypeError:
                 generated = model.generate(seed, args.max_new_tokens)
 
-        print(f"[+] generate output shape: {tuple(generated.shape)}")
-        print(f"[+] generated token ids[0]: {generated[0].detach().cpu().tolist()}")
-    else:
+        generate_shape = list(generated.shape)
+        generated_tokens = generated[0].detach().cpu().tolist()
+        if not structured:
+            print(f"[+] generate output shape: {tuple(generate_shape)}")
+            print(f"[+] generated token ids[0]: {generated_tokens}")
+    elif not structured:
         print("[!] model has no generate() method; forward smoke test passed")
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    if structured:
+        result = {
+            "ok": True,
+            "model_class": cls_name,
+            "device": str(device),
+            "attn_type": args.attn_type,
+            "input_shape": list(x.shape),
+            "forward_output_type": type(out).__name__,
+            "forward_output_shape": forward_shape,
+            "generate_output_shape": generate_shape,
+            "generated_token_count": len(generated_tokens) if generated_tokens is not None else 0,
+            "elapsed_ms": elapsed_ms,
+        }
+        if fmt == "json":
+            rendered = json.dumps(result, indent=2) + "\n"
+        else:
+            rendered = render_smoke_markdown(result)
+        _emit_output(rendered, getattr(args, "output", None))
+        return 0
 
     print("[+] OpenMythos smoke test completed")
     return 0
+
+
+def _add_export_args(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument(
+        "--format",
+        choices=["text", "json", "markdown"],
+        default="text",
+        help="Output format (default: text)",
+    )
+    subparser.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="Shorthand for --format json",
+    )
+    subparser.add_argument(
+        "--output",
+        default=None,
+        help="Optional file path to write formatted output",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -240,7 +367,20 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     p_info = sub.add_parser("info", help="Show package, torch, and model metadata")
+    _add_export_args(p_info)
     p_info.set_defaults(func=cmd_info)
+
+    p_doctor = sub.add_parser(
+        "doctor",
+        help="Validate configuration, endpoint URL, timeout env vars, API key presence, and runtime readiness",
+    )
+    p_doctor.add_argument(
+        "--endpoint",
+        default=None,
+        help="Endpoint URL to validate (defaults to OPENMYTHOS_ENDPOINT)",
+    )
+    _add_export_args(p_doctor)
+    p_doctor.set_defaults(func=cmd_doctor)
 
     p_smoke = sub.add_parser("smoke", help="Run a small local forward/generate smoke test")
     p_smoke.add_argument("--model-class", default=None, help="Specific model class name")
@@ -256,6 +396,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_smoke.add_argument("--batch-size", type=int, default=1)
     p_smoke.add_argument("--max-new-tokens", type=int, default=8)
     p_smoke.add_argument("--attn-type", default="mla", choices=["mla", "gqa"])
+    _add_export_args(p_smoke)
     p_smoke.set_defaults(func=cmd_smoke)
 
     return parser

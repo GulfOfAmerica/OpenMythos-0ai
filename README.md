@@ -398,56 +398,19 @@ Theoretical analysis suggests 2-3x improvements in inference throughput. For a d
 
 - Why Claude Mythos is so good — looped transformer theory (Sigrid Jin): https://x.com/realsigridjin/status/2044620031410266276
 - LT implicit reasoning over parametric knowledge unlocks generalization (Yuekun Yao): https://x.com/yuekun_yao/status/2044229171627639004
-- Looped transformer cyclic trajectories and input injection (rosinality): https://x.com/rosinality/status/2043953033428541853
-- Parcae scaling laws for stable looped language models — thread (Hayden Prairie): https://x.com/hayden_prairie/status/2044453231913537927
-- RoPE-like loop index embedding idea to differentiate functions across iterations (davidad): https://x.com/davidad/status/2044453231913537927
-- On the Looped Transformers Controversy by ChrisHayduk: https://x.com/ChrisHayduk/status/2045947623572688943
-- On the Looped Transformers Controversy Summary by @realsigridjin https://x.com/realsigridjin/status/2046012743778766875
 
+## CLI Diagnostics & Structured Export
 
-### Papers
-
-- Fine-grained expert segmentation and shared expert isolation in MoE: https://arxiv.org/abs/2401.06066
-- Loop, Think, & Generalize — Implicit Reasoning in Recurrent Depth Transformers: https://arxiv.org/pdf/2604.07822
-- Parcae — Scaling Laws for Stable Looped Language Models: https://arxiv.org/abs/2604.12946
-- Parcae blog: https://sandyresearch.github.io/parcae/
-- Universal Transformers: https://arxiv.org/pdf/1807.03819
-- Reasoning with Latent Thoughts — On the Power of Looped Transformers: https://arxiv.org/abs/2502.17416
-- Training Large Language Models to Reason in a Continuous Latent Space: https://arxiv.org/abs/2412.06769
-- Relaxed Recursive Transformers — Effective Parameter Sharing with Layer-wise LoRA: https://arxiv.org/pdf/2410.20672
-- Mixture-of-Depths Attention: https://arxiv.org/abs/2603.15619
-- Hyperloop Transformers: https://arxiv.org/abs/2604.21254
-- The Recurrent Transformer: Greater Effective Depth and Efficient Decoding: https://arxiv.org/abs/2604.21215
-
----
-
-## Citation
-
-If you use OpenMythos in your research or build on this work, please cite:
-
-```bibtex
-@software{gomez2026openmythos,
-  author    = {Kye Gomez},
-  title     = {OpenMythos: A Theoretical Reconstruction of the Claude Mythos Architecture},
-  year      = {2026},
-  url       = {https://github.com/kyegomez/OpenMythos},
-  note      = {Recurrent-Depth Transformer with MoE, MLA, LTI-stable injection, and ACT halting}
-}
-```
-
----
-
-## License
-
-MIT License — Copyright (c) 2026 Kye Gomez. See [`LICENSE`](LICENSE) for the full text.
-
-
-## Verification & Tests
+Validate local configuration (endpoint URL/scheme, `OPENMYTHOS_TIMEOUT`, API key presence without printing secrets, lab execution lock, and PyTorch/module readiness) or export evaluation outputs in JSON or Markdown:
 
 ```bash
-python3 -m pip install -r requirements.txt
-python3 -m pip install -e . ruff
-ruff check --select E9,F63,F7,F82 open_mythos mcp tests
-pytest -q
-./lab/scripts/readiness-check
+# Run configuration & environment diagnostics (exits 0 if ok, 1 on errors)
+openmythos doctor
+openmythos doctor --json
+openmythos doctor --endpoint http://127.0.0.1:8000 --format markdown --output doctor.md
+
+# Structured JSON / Markdown export for info and smoke runs
+openmythos info --json
+openmythos smoke --json
+openmythos smoke --format markdown --output smoke-report.md
 ```
