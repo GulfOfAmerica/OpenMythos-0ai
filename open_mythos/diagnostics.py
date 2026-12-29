@@ -33,7 +33,21 @@ def validate_endpoint_url(raw_url: str | None) -> dict[str, Any]:
         }
 
     text = str(raw_url).strip()
-    parsed = urlparse(text)
+    try:
+        parsed = urlparse(text)
+        # Accessing .port validates it; urlparse raises ValueError for a
+        # malformed IPv6 literal, a non-numeric port, or a port > 65535.
+        _ = parsed.port
+        hostname = parsed.hostname
+    except ValueError:
+        # Parser errors can quote parts of the URL, which may contain credentials.
+        return {
+            "configured": True,
+            "valid": False,
+            "scheme": None,
+            "host": None,
+            "error": "Endpoint URL is malformed; check the host and port (0-65535)",
+        }
     if parsed.scheme not in ("http", "https"):
         return {
             "configured": True,
@@ -42,7 +56,7 @@ def validate_endpoint_url(raw_url: str | None) -> dict[str, Any]:
             "host": parsed.hostname or None,
             "error": f"Endpoint URL must use http or https scheme (got {parsed.scheme!r})",
         }
-    if not parsed.hostname:
+    if not hostname:
         return {
             "configured": True,
             "valid": False,
@@ -50,7 +64,15 @@ def validate_endpoint_url(raw_url: str | None) -> dict[str, Any]:
             "host": None,
             "error": "Endpoint URL is missing a valid hostname",
         }
-    safe_host = parsed.hostname
+    if any(ch.isspace() for ch in hostname):
+        return {
+            "configured": True,
+            "valid": False,
+            "scheme": parsed.scheme,
+            "host": None,
+            "error": "Endpoint URL hostname contains whitespace",
+        }
+    safe_host = hostname
     if parsed.port:
         safe_host = f"{safe_host}:{parsed.port}"
     return {
@@ -183,7 +205,7 @@ def render_doctor_markdown(report: dict[str, Any]) -> str:
         f"- **Timestamp:** `{report['timestamp']}`",
         f"- **Python:** `{rt['python_version']}` ({rt['platform']})",
         f"- **PyTorch:** `{rt['torch_version'] or 'not installed'}` (CUDA: `{rt['cuda_available']}`)",
-        f"- **Timeout:** `{cfg['timeout']['value_seconds']}s` (valid: `{cfg['timeout']['valid']}`)",
+        f"- **Timeout:** `{_format_timeout(cfg['timeout'])}` (valid: `{cfg['timeout']['valid']}`)",
         f"- **Endpoint:** `{cfg['endpoint']['host'] or 'not configured'}` (valid: `{cfg['endpoint']['valid']}`)",
         f"- **Execution Lock Present:** `{report['lab_safety']['execution_lock_present']}`",
         "",
@@ -213,6 +235,12 @@ def render_doctor_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _format_timeout(timeout: dict[str, Any]) -> str:
+    """Format the timeout for text output; invalid non-numeric values show as 'invalid'."""
+    value = timeout["value_seconds"]
+    return "invalid" if value is None else f"{value}s"
+
+
 def render_doctor_text(report: dict[str, Any]) -> str:
     """Render concise plain-text doctor summary."""
     rt = report["runtime"]
@@ -221,7 +249,7 @@ def render_doctor_text(report: dict[str, Any]) -> str:
         f"[+] OpenMythos doctor: {report['status'].upper()}",
         f"[+] python: {rt['python_version']} ({rt['platform']})",
         f"[+] torch: {rt['torch_version'] or 'missing'} (cuda={rt['cuda_available']})",
-        f"[+] timeout: {cfg['timeout']['value_seconds']}s (valid={cfg['timeout']['valid']})",
+        f"[+] timeout: {_format_timeout(cfg['timeout'])} (valid={cfg['timeout']['valid']})",
         f"[+] endpoint: {cfg['endpoint']['host'] or 'not configured'} (valid={cfg['endpoint']['valid']})",
         f"[+] execution lock: {'present' if report['lab_safety']['execution_lock_present'] else 'missing'}",
     ]
