@@ -131,7 +131,11 @@ def test_chunked_continuation_is_causal(attn):
             model(ids[:, :3], kv_cache=cache, start_pos=0)
             outs.append(model(ids[:, 3:], kv_cache=cache, start_pos=3))
     # Changing the last token must not change earlier continuation outputs.
-    assert torch.equal(outs[0][:, :-1], outs[1][:, :-1])
+    # Compare with a tight tolerance: floating-point kernels can differ in the
+    # last bits between runs, while a causality leak would be far larger.
+    assert torch.allclose(outs[0][:, :-1], outs[1][:, :-1], atol=1e-5, rtol=1e-5)
+    # Sanity check: the changed last token does change its own output.
+    assert not torch.allclose(outs[0][:, -1], outs[1][:, -1], atol=1e-5, rtol=1e-5)
 
 
 def test_rectangular_causal_mask_shape():
