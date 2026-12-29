@@ -7,6 +7,14 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ## [Unreleased]
 
+### Security
+- MCP HTTP probes no longer follow redirects to hosts outside the local-only policy, and they ignore
+  `http_proxy`/`https_proxy` environment variables so localhost probes cannot be routed through a proxy
+- MCP audit log entries are redacted before they are written, and redaction now also catches JSON-style
+  quoted secrets (for example `{"api_key": "..."}`) and bare `Bearer` credentials
+- The active localhost nmap tool and the scan-plan tool reject port specifications that are not numeric
+  ports or port ranges, so option-like values are never passed to nmap
+
 ### Added
 - `openmythos smoke --seed <n>` seeds the smoke test for reproducible runs
 - Tests for the `open_mythos.moda` module, model and CLI validation, and lightweight documentation examples
@@ -14,6 +22,14 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - **CI runs on Python 3.10, 3.11, 3.12, and 3.13**, while keeping pip caching
 
 ### Fixed
+- MCP URL validation reports malformed URLs such as `http://[::1` as blocked instead of raising `ValueError`
+- MCP tools no longer raise on non-numeric `max_bytes`, `max_routes`, `max_assets`, `max_paths`, or `maxfail`
+  arguments; they fall back to the documented defaults
+- `openmythos_http_header_diff` treats a single path passed as a string as one path instead of splitting it
+  into characters, and reports malformed paths as blocked
+- MCP route discovery skips malformed HTML references instead of failing
+- The MCP command runner reports a missing executable instead of raising `OSError`
+- MCP fingerprinting joins response headers with real newlines when searching for header indicators
 - Test collection on Python 3.10 uses `tomli` because the standard-library `tomllib` module was added in Python 3.11
 - `openmythos doctor` reports malformed endpoint URLs and invalid ports instead of raising an error; error
   messages do not repeat parts of the malformed URL. Text and Markdown reports show an invalid timeout as "invalid"
@@ -25,6 +41,9 @@ Versioning: [Semantic Versioning](https://semver.org/)
   use the available `mythos_1b` variant, run on CPU when CUDA is unavailable, and include missing imports
 
 ### Behavior changes
+- MCP probes that are redirected to a non-local URL now return a blocked result (with the redirect status)
+  instead of following the redirect
+- MCP scan plans and active localhost scans with an invalid `ports` value now return `ok: false` and do not run
 - `temperature=0` in `generate()` now performs greedy decoding (argmax) instead of dividing by zero
 - `top_k` values above the vocabulary size are clamped to the vocabulary size. `top_k <= 0` (for example `0`
   or `-1`) still disables top-k filtering

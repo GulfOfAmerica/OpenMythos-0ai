@@ -6,26 +6,6 @@ import time
 import pathlib
 import subprocess
 import re
-
-REDACT_PATTERNS = [
-    re.compile(r"(?i)(token|secret|password|passwd|api[_-]?key|authorization)[=:]\s*(?:Bearer\s+|Basic\s+)?\S+"),
-    re.compile(r"gh[pousr]_[A-Za-z0-9_]{20,}"),
-    re.compile(r"sk-[A-Za-z0-9]{20,}"),
-]
-
-def redact(text: str) -> str:
-    for pat in REDACT_PATTERNS:
-        text = pat.sub("[REDACTED]", text)
-    return text
-
-
-def assert_repo_safe() -> None:
-    if not REPO.exists():
-        raise RuntimeError(f"Repo does not exist: {REPO}")
-    expected = pathlib.Path.home().resolve() / "OpenMythos-0ai"
-    if REPO != expected:
-        raise RuntimeError(f"Unsafe OPENMYTHOS_REPO override: {REPO}")
-
 from typing import Dict, Any, List
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -34,6 +14,50 @@ import urllib.request
 import urllib.error
 
 from fastmcp import FastMCP
+
+REDACT_PATTERNS = [
+    re.compile(r"(?i)(token|secret|password|passwd|api[_-]?key|authorization)[=:]\s*(?:Bearer\s+|Basic\s+)?\S+"),
+    # JSON / quoted-key forms such as {"api_key": "value"} or 'password': 'value'
+    re.compile(
+        r"(?i)([\"'](?:[\w-]*(?:token|secret|password|passwd|api[_-]?key|authorization)[\w-]*)[\"']\s*:\s*)"
+        r"(?:\"(?:Bearer\s+|Basic\s+)?[^\"]*\"|'(?:Bearer\s+|Basic\s+)?[^']*'|[^\s,}]+)"
+    ),
+    # Bare bearer credentials without a preceding key name
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"gh[pousr]_[A-Za-z0-9_]{20,}"),
+    re.compile(r"sk-[A-Za-z0-9]{20,}"),
+]
+
+
+def redact(text: str) -> str:
+    for index, pat in enumerate(REDACT_PATTERNS):
+        if index == 1:
+            # Keep the quoted key name, redact only the value.
+            text = pat.sub(lambda m: m.group(1) + '"[REDACTED]"', text)
+        elif index == 2:
+            text = pat.sub("Bearer [REDACTED]", text)
+        else:
+            text = pat.sub("[REDACTED]", text)
+    return text
+
+
+def _redact_value(value: Any) -> Any:
+    """Recursively redact strings inside audit payloads."""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {k: _redact_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact_value(v) for v in value]
+    return value
+
+
+def assert_repo_safe() -> None:
+    if not REPO.exists():
+        raise RuntimeError(f"Repo does not exist: {REPO}")
+    expected = pathlib.Path.home().resolve() / "OpenMythos-0ai"
+    if REPO != expected:
+        raise RuntimeError(f"Unsafe OPENMYTHOS_REPO override: {REPO}")
 
 mcp = FastMCP("openmythos-0ai-kali")
 
@@ -68,7 +92,7 @@ def audit_event(action: str, payload: Dict[str, Any]) -> None:
     event = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "action": action,
-        "payload": payload,
+        "payload": _redact_value(payload),
     }
     with AUDIT_LOG.open("a", encoding="utf-8") as f:
         f.write(json.dumps(event, sort_keys=True) + "\n")
@@ -139,7 +163,16 @@ def validate_local_url(url: str) -> Dict[str, Any]:
             "reason": "blocked: URL contains disallowed control characters",
         }
     url = raw_url.strip()
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+        # Accessing .hostname validates bracketed IPv6 hosts.
+        _ = parsed.hostname
+    except ValueError:
+        return {
+            "ok": False,
+            "url": url,
+            "reason": "blocked: malformed URL",
+        }
 
     if parsed.scheme not in {"http", "https"}:
         return {
@@ -229,6 +262,13 @@ def run_cmd(args: List[str], timeout: int = TIMEOUT) -> Dict[str, Any]:
             "cwd": str(REPO),
             "cmd": args,
         }
+    except OSError as exc:
+        return {
+            "ok": False,
+            "error": f"could not execute command: {exc.__class__.__name__}: {exc.strerror or exc}",
+            "cwd": str(REPO),
+            "cmd": args,
+        }
     except subprocess.TimeoutExpired as exc:
         stdout = exc.stdout or ""
         stderr = exc.stderr or ""
@@ -293,7 +333,7 @@ def openmythos_pytest(maxfail: int = 1) -> Dict[str, Any]:
     """
     Run pytest safely against the repo.
     """
-    maxfail = max(1, min(int(maxfail), 10))
+    maxfail = max(1, min(_coerce_int(maxfail, 1), 10))
     return run_cmd([PYTHON, "-m", "pytest", "-q", f"--maxfail={maxfail}"], timeout=180)
 
 
@@ -463,6 +503,42 @@ def openmythos_validate_target(target: str) -> Dict[str, Any]:
     return result
 
 
+_PORT_SPEC_RE = re.compile(r"^\d{1,5}(?:-\d{1,5})?(?:,\d{1,5}(?:-\d{1,5})?)*$")
+
+
+def validate_port_spec(ports: Any) -> Dict[str, Any]:
+    """
+    Accept only nmap-style numeric port lists such as "80", "1-1024", "22,80,443".
+
+    Anything else (including values that look like extra nmap options) is rejected.
+    """
+    spec = str(ports).strip()
+    if not _PORT_SPEC_RE.match(spec):
+        return {
+            "ok": False,
+            "ports": spec,
+            "reason": "blocked: ports must be a comma-separated list of ports or port ranges",
+        }
+    for part in spec.split(","):
+        bounds = [int(x) for x in part.split("-")]
+        if any(b < 1 or b > 65535 for b in bounds) or (
+            len(bounds) == 2 and bounds[0] > bounds[1]
+        ):
+            return {
+                "ok": False,
+                "ports": spec,
+                "reason": "blocked: ports must be between 1 and 65535 and ranges must ascend",
+            }
+    return {"ok": True, "ports": spec, "reason": "port spec accepted"}
+
+
+def _coerce_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 @mcp.tool()
 def openmythos_lab_scan_plan(target: str = "127.0.0.1", ports: str = "1-1024") -> Dict[str, Any]:
     """
@@ -470,10 +546,13 @@ def openmythos_lab_scan_plan(target: str = "127.0.0.1", ports: str = "1-1024") -
     """
     validation = validate_local_target(target)
 
+    port_validation = validate_port_spec(ports)
+
     plan = {
-        "ok": validation["ok"],
+        "ok": validation["ok"] and port_validation["ok"],
         "mode": "dry_run",
         "target_validation": validation,
+        "port_validation": port_validation,
         "would_run": None,
         "policy": {
             "network_tools_enabled": False,
@@ -483,7 +562,8 @@ def openmythos_lab_scan_plan(target: str = "127.0.0.1", ports: str = "1-1024") -
         },
     }
 
-    if validation["ok"]:
+    if plan["ok"]:
+        ports = port_validation["ports"]
         plan["would_run"] = ["nmap", "-sV", "-Pn", "-p", ports, target]
 
     audit_event("lab_scan_plan", plan)
@@ -522,6 +602,18 @@ def openmythos_localhost_nmap_active(
         audit_event("localhost_nmap_active_blocked", result)
         return result
 
+    port_validation = validate_port_spec(ports)
+    if not port_validation["ok"]:
+        result = {
+            "ok": False,
+            "blocked": True,
+            "target_validation": validation,
+            "port_validation": port_validation,
+            "reason": "active scan blocked by port spec validation",
+        }
+        audit_event("localhost_nmap_active_blocked_ports", result)
+        return result
+
     if not require_explicit_approval(approval):
         result = {
             "ok": False,
@@ -533,6 +625,7 @@ def openmythos_localhost_nmap_active(
         audit_event("localhost_nmap_active_missing_approval", result)
         return result
 
+    ports = port_validation["ports"]
     cmd = ["nmap", "-sV", "-Pn", "-p", ports, target]
     result = run_cmd(cmd, timeout=120)
     audit_event("localhost_nmap_active", {
@@ -545,10 +638,44 @@ def openmythos_localhost_nmap_active(
 
 
 
+class _LocalOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """
+    Follow redirects only while every hop stays inside the local-only URL policy.
+
+    urllib follows redirects by default without re-checking the destination, so a
+    localhost service could otherwise redirect a probe to a public host.
+    """
+
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check = validate_local_url(newurl)
+        if not check["ok"]:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                code,
+                "redirect blocked by local-only URL policy",
+                headers,
+                fp,
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_local(req: urllib.request.Request, timeout: int = 10):
+    # Ignore proxy environment variables so localhost probes never leave the host
+    # through an HTTP(S) proxy, and re-validate every redirect hop.
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _LocalOnlyRedirectHandler(),
+    )
+    return opener.open(req, timeout=timeout)
+
+
 def _http_probe(url: str, method: str = "HEAD", max_bytes: int = 4096) -> Dict[str, Any]:
     """
     Perform a minimal HTTP request against a validated local-only URL.
     """
+    max_bytes = max(0, min(_coerce_int(max_bytes, 4096), 16384))
     validation = validate_local_url(url)
     if not validation["ok"]:
         result = {
@@ -581,7 +708,7 @@ def _http_probe(url: str, method: str = "HEAD", max_bytes: int = 4096) -> Dict[s
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with _open_local(req, timeout=10) as resp:
             body = b""
             if method == "GET":
                 body = resp.read(max(0, min(int(max_bytes), 16384)))
@@ -590,6 +717,7 @@ def _http_probe(url: str, method: str = "HEAD", max_bytes: int = 4096) -> Dict[s
                 "ok": True,
                 "url": url,
                 "method": method,
+                "final_url": resp.geturl(),
                 "status": getattr(resp, "status", None),
                 "reason": getattr(resp, "reason", None),
                 "headers": dict(resp.headers.items()),
@@ -607,7 +735,27 @@ def _http_probe(url: str, method: str = "HEAD", max_bytes: int = 4096) -> Dict[s
             return result
 
     except urllib.error.HTTPError as exc:
-        body = exc.read(max(0, min(int(max_bytes), 16384))) if method == "GET" else b""
+        if str(exc.reason) == "redirect blocked by local-only URL policy":
+            location = exc.headers.get("Location") if exc.headers else None
+            result = {
+                "ok": False,
+                "blocked": True,
+                "url": url,
+                "method": method,
+                "status": exc.code,
+                "redirect_location": location,
+                "url_validation": validation,
+                "reason": "blocked: redirect target is outside local-only URL policy",
+            }
+            audit_event("http_probe_redirect_blocked", {
+                "ok": False,
+                "url": url,
+                "method": method,
+                "status": exc.code,
+                "redirect_location": location,
+            })
+            return result
+        body = exc.read(max_bytes) if method == "GET" else b""
         result = {
             "ok": False,
             "url": url,
@@ -738,8 +886,8 @@ def openmythos_http_fingerprint(
         "cors_wildcard": ["access-control-allow-origin: *"],
     }
 
-    header_text = "\\n".join(f"{k}: {v}" for k, v in (head.get("headers") or {}).items()).lower()
-    combined = header_text + "\\n" + lower
+    header_text = "\n".join(f"{k}: {v}" for k, v in (head.get("headers") or {}).items()).lower()
+    combined = header_text + "\n" + lower
 
     for name, needles in checks.items():
         if any(n in combined for n in needles):
@@ -819,8 +967,8 @@ def openmythos_http_route_discovery(
         audit_event("http_route_discovery_missing_approval", result)
         return result
 
-    max_bytes = max(1024, min(int(max_bytes), 131072))
-    max_routes = max(1, min(int(max_routes), 1000))
+    max_bytes = max(1024, min(_coerce_int(max_bytes, 32768), 131072))
+    max_routes = max(1, min(_coerce_int(max_routes, 200), 1000))
 
     get = _http_probe(url=url, method="GET", max_bytes=max_bytes)
     if not get.get("ok"):
@@ -868,10 +1016,19 @@ def openmythos_http_route_discovery(
             })
             continue
 
-        absolute = urljoin(url, raw)
+        try:
+            absolute = urljoin(url, raw)
+            parsed = urlparse(absolute)
+        except ValueError:
+            blocked_refs.append({
+                "tag": ref.get("tag"),
+                "attr": ref["attr"],
+                "raw": raw,
+                "reason": "malformed reference ignored",
+            })
+            continue
         ref_validation = validate_local_url(absolute)
 
-        parsed = urlparse(absolute)
         origin = (
             f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"
             if parsed.port
@@ -1438,7 +1595,7 @@ def openmythos_http_static_asset_inventory(
         audit_event("static_asset_inventory_missing_approval", result)
         return result
 
-    max_assets = max(1, min(int(max_assets), 500))
+    max_assets = max(1, min(_coerce_int(max_assets, 100), 500))
 
     routes = openmythos_http_route_discovery(
         url=url,
@@ -1573,8 +1730,11 @@ def openmythos_http_header_diff(
 
     if paths is None:
         paths = ["/", "/robots.txt", "/sitemap.xml"]
+    elif isinstance(paths, str):
+        # A single path passed as a string must not be split into characters.
+        paths = [paths]
 
-    max_paths = max(1, min(int(max_paths), 100))
+    max_paths = max(1, min(_coerce_int(max_paths, 25), 100))
     paths = list(paths)[:max_paths]
 
     base = urlparse(base_url)
@@ -1591,9 +1751,17 @@ def openmythos_http_header_diff(
         raw_path = str(raw_path).strip() or "/"
 
         # Treat caller-provided absolute URLs and relative paths uniformly.
-        candidate_url = urljoin(base_url, raw_path)
+        try:
+            candidate_url = urljoin(base_url, raw_path)
+            parsed = urlparse(candidate_url)
+        except ValueError:
+            blocked_paths.append({
+                "path": raw_path,
+                "url": None,
+                "reason": "blocked: malformed path",
+            })
+            continue
         candidate_validation = validate_local_url(candidate_url)
-        parsed = urlparse(candidate_url)
         candidate_origin = (
             f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"
             if parsed.port
