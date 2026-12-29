@@ -7,6 +7,37 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ## [Unreleased]
 
+### Added
+- `openmythos smoke --seed <n>` seeds the smoke test for reproducible runs
+- Tests for the `open_mythos.moda` module, model and CLI validation, and lightweight documentation examples
+- README **Development** and **Contributing** sections and instructions for installing this fork from source
+- **CI runs on Python 3.10, 3.11, 3.12, and 3.13**, while keeping pip caching
+
+### Fixed
+- `openmythos doctor` reports malformed endpoint URLs and invalid ports instead of raising an error; error
+  messages do not repeat parts of the malformed URL. Text and Markdown reports show an invalid timeout as "invalid"
+- `from open_mythos import *` no longer fails: the nonexistent `load_tokenizer` and `get_vocab_size`
+  entries were removed from `__all__`
+- CLI exits cleanly when its output pipe is closed, exits 130 when interrupted with Ctrl-C, and prints a helpful
+  message when it runs out of memory (including PyTorch out-of-memory errors)
+- README and API documentation examples now compute the spectral radius of the diagonal returned by `get_A()`,
+  use the available `mythos_1b` variant, run on CPU when CUDA is unavailable, and include missing imports
+
+### Behavior changes
+- `temperature=0` in `generate()` now performs greedy decoding (argmax) instead of dividing by zero
+- `top_k` values above the vocabulary size are clamped to the vocabulary size. `top_k <= 0` (for example `0`
+  or `-1`) still disables top-k filtering
+- `n_loops=0` and negative loop counts are now rejected with `ValueError`. Previously `n_loops=0` fell back to
+  `max_loop_iters`; `n_loops=None` still uses the default
+- Invalid configurations, non-2-D or empty inputs, negative `start_pos`, and sequences or generation runs longer
+  than `max_seq_len` now raise `ValueError` up front. Negative `temperature` and negative `max_new_tokens`
+  are also rejected
+- An empty or whitespace-only `--output` now exits 2 instead of printing to stdout
+- `--output` paths whose parent directory is missing or is not a directory now exit 2 before the command does any work
+- `smoke` rejects unsupported or invalid `--device` values before running; only CPU and CUDA devices are
+  accepted, and unavailable generic CUDA still falls back to CPU
+- `smoke --attn-type gqa` fails early with a clear error when the attention head dimension is odd
+
 ## [0.8.0] - 2026-12-28
 
 ### Added

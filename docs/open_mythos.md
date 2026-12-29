@@ -184,11 +184,13 @@ Single forward pass through the full Prelude → Recurrent Block → Coda pipeli
 import torch
 from open_mythos.main import OpenMythos, MythosConfig
 
-model = OpenMythos(MythosConfig()).cuda()
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+model = OpenMythos(MythosConfig()).to(device)
 optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4)
 
-input_ids = torch.randint(0, 32000, (2, 512)).cuda()
-labels    = torch.randint(0, 32000, (2, 512)).cuda()
+input_ids = torch.randint(0, 32000, (2, 512), device=device)
+labels    = torch.randint(0, 32000, (2, 512), device=device)
 
 logits = model(input_ids)                    # (2, 512, 32000)
 loss   = torch.nn.functional.cross_entropy(
@@ -233,8 +235,8 @@ Autoregressive token generation with KV caching. Processes the full prompt on st
 | `input_ids` | `Tensor (B, T)` | — | Prompt token indices |
 | `max_new_tokens` | `int` | `64` | Number of new tokens to generate |
 | `n_loops` | `int` | `8` | Recurrent loop depth per decode step. Can be higher than the training value for harder prompts (depth extrapolation) |
-| `temperature` | `float` | `1.0` | Softmax temperature applied to logits before sampling. Values < 1 make the distribution more peaked (less random); values > 1 make it flatter |
-| `top_k` | `int` | `50` | Restricts sampling to the top-K most probable tokens at each step. `0` disables filtering (full vocabulary sampling) |
+| `temperature` | `float` | `1.0` | Softmax temperature applied to logits before sampling. Values < 1 make the distribution more peaked (less random); values > 1 make it flatter. 0 selects greedy decoding |
+| `top_k` | `int` | `50` | Restricts sampling to the top-K most probable tokens at each step. `0` disables filtering (full vocabulary sampling); negative values also disable it. Values above the vocabulary size are clamped to it |
 
 ### Returns
 
@@ -424,6 +426,8 @@ model = OpenMythos(small_cfg)
 And a production-oriented MLA configuration matching the default hyperparameters:
 
 ```python
+from open_mythos.main import OpenMythos, MythosConfig
+
 # Default MLA config (matches MythosConfig() defaults)
 prod_cfg = MythosConfig(
     vocab_size=32000,

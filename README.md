@@ -39,8 +39,22 @@ OpenMythos is an open-source, theoretical implementation of the Claude Mythos mo
 ```bash
 pip install open-mythos
 
-#uv pip install open-mythos
+# or, with uv:
+# uv pip install open-mythos
 ```
+
+This repository is a fork. To install it from source, including the `openmythos` command-line tool:
+
+```bash
+git clone https://github.com/GulfOfAmerica/OpenMythos-0ai.git
+cd OpenMythos-0ai
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip install -e .
+```
+
+Python 3.10 or newer is required. See [`docs/local_cpu_run.md`](docs/local_cpu_run.md) for a CPU-only walkthrough.
 
 To enable Flash Attention 2 in `GQAttention` (requires CUDA and build tools):
 
@@ -98,8 +112,10 @@ print(f"[{attn_type.upper()}] Logits shape: {logits.shape}")
 out = model.generate(ids, max_new_tokens=8, n_loops=8)
 print(f"[{attn_type.upper()}] Generated shape: {out.shape}")
 
+# get_A() returns the diagonal of A as a 1-D tensor, so its largest
+# absolute value is the spectral radius.
 A = model.recurrent.injection.get_A()
-rho = torch.linalg.eigvals(A).abs().max().item()
+rho = A.abs().max().item()
 print(
     f"[{attn_type.upper()}] Spectral radius ρ(A) = {rho:.4f} (must be < 1)"
 )
@@ -123,7 +139,7 @@ from open_mythos import (
     OpenMythos,
 )
 
-cfg = mythos_7b()  # returns a MythosConfig
+cfg = mythos_1b()  # returns a MythosConfig
 model = OpenMythos(cfg)
 
 total = sum(p.numel() for p in model.parameters())
@@ -421,6 +437,33 @@ openmythos variants
 openmythos variants --json
 openmythos variants --name mythos_10b                 # show a single variant
 openmythos variants --output variants.txt             # text output can be written to a file too
+
+# Reproducible smoke runs
+openmythos smoke --seed 42
 ```
 
+Commands: `info` (package and model metadata), `doctor` (configuration and environment checks), `variants` (pre-configured model scales), and `smoke` (small forward/generate run). Running `openmythos` with no command is the same as `openmythos info`. Add `-h` to any command to see its options.
+
 `--output` will not overwrite an existing file unless `--force` is passed. `--output` must be a file path, not a directory. Text, JSON, and Markdown output can all be written with `--output`.
+
+---
+
+## Development
+
+```bash
+python -m pip install -r requirements.txt
+python -m pip install -e .
+python -m pip install pytest ruff build
+
+pytest -q                                   # run the test suite
+ruff check --select E9,F63,F7,F82 open_mythos mcp tests   # lint checks used by CI
+python -m build                             # build the wheel and sdist
+```
+
+## Contributing
+
+1. Fork the repository and create a branch for your change.
+2. Install the package in editable mode (see **Development** above).
+3. Add or update tests under `tests/` for any behavior you change, and make sure `pytest -q` passes.
+4. Document user-visible changes under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md).
+5. Open a pull request describing the change and how you tested it.
