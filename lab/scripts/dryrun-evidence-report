@@ -5,6 +5,49 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 URL="${1:-http://127.0.0.1:3000}"
+# Local-only guardrail: refuse anything that is not localhost / loopback
+# BEFORE any network request (including the curl preflight below).
+if [[ "$URL" =~ [[:cntrl:]] ]]; then
+  echo "[!] Blocked: URL contains disallowed control characters" >&2
+  exit 3
+fi
+if [[ ! "$URL" =~ ^[Hh][Tt][Tt][Pp][Ss]?://([^/?#@]+) ]]; then
+  echo "[!] Blocked: only http/https URLs without embedded credentials are allowed: $URL" >&2
+  exit 3
+fi
+AUTHORITY="${BASH_REMATCH[1]}"
+if [[ "$AUTHORITY" =~ ^\[(.+)\](:[0-9]*)?$ ]]; then
+  HOST="${BASH_REMATCH[1]}"
+  PORTPART="${BASH_REMATCH[2]}"
+elif [[ "$AUTHORITY" =~ ^([^:]+)(:[0-9]*)?$ ]]; then
+  HOST="${BASH_REMATCH[1]}"
+  PORTPART="${BASH_REMATCH[2]}"
+else
+  HOST=""
+  PORTPART=""
+fi
+HOST_LC="${HOST,,}"
+LOCAL_OK=0
+case "$HOST_LC" in
+  localhost|::1) LOCAL_OK=1 ;;
+  *)
+    if [[ "$HOST_LC" =~ ^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+      LOCAL_OK=1
+      IFS=. read -r _o1 _o2 _o3 _o4 <<< "$HOST_LC"
+      for octet in "$_o2" "$_o3" "$_o4"; do
+        if (( 10#$octet > 255 )); then LOCAL_OK=0; fi
+      done
+    fi
+    ;;
+esac
+if [ -n "$PORTPART" ] && [[ ! "$PORTPART" =~ ^:[0-9]+$ ]]; then
+  LOCAL_OK=0
+fi
+if [ "$LOCAL_OK" -ne 1 ]; then
+  echo "[!] Blocked: only localhost / loopback targets are allowed: $URL" >&2
+  exit 3
+fi
+
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT="lab/evidence/$TS-dryrun-report"
 
@@ -50,7 +93,9 @@ tail -n 300 lab_audit/logs/mcp_audit.jsonl > "$OUT/mcp_audit_tail.jsonl" 2>/dev/
 
 {
   echo "# Docker State"
-  docker ps 2>/dev/null || sudo docker ps
+  if ! docker ps 2>/dev/null; then
+    echo "docker unavailable (not installed or not accessible without elevated privileges)"
+  fi
   echo
   ss -ltnp | grep 3000 || true
 } > "$OUT/docker_state.txt"

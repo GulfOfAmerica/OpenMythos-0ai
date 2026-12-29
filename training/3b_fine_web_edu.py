@@ -439,6 +439,13 @@ def main():
         model.parameters(), lr=lr, weight_decay=wd, betas=(0.9, 0.95), fused=True
     )
 
+    # float16 autocast needs loss scaling to avoid gradient underflow.
+    # bfloat16 and float32 do not, so the scaler is disabled for them.
+    use_grad_scaler = amp_dtype == torch.float16 and (ddp or "cuda" in device)
+    scaler = torch.amp.GradScaler("cuda", enabled=use_grad_scaler)
+    if master and use_grad_scaler:
+        logger.info("Using GradScaler for float16 training")
+
     # ------------------------------------------------------------------
     # Resume from latest checkpoint (if any)
     # ------------------------------------------------------------------
@@ -459,7 +466,12 @@ def main():
     # Dataset + DataLoader
     # ------------------------------------------------------------------
     dataset = FineWebEduDataset(encoding, seq_len, dataset_subset, rank, world_size)
-    loader = DataLoader(dataset, batch_size=micro_batch, num_workers=4, pin_memory=True)
+    loader = DataLoader(
+        dataset,
+        batch_size=micro_batch,
+        num_workers=4,
+        pin_memory=torch.cuda.is_available(),
+    )
 
     # ------------------------------------------------------------------
     # Training loop
@@ -502,17 +514,24 @@ def main():
                 )
                 loss = loss / grad_accum
 
-            loss.backward()
+            scaler.scale(loss).backward()
             loss_accum += loss.item()
 
         # FSDP shards parameters, so `nn.utils.clip_grad_norm_` would clip
         # against each rank's local norm and miss the cross-shard gather.
         # FSDP.clip_grad_norm_ computes the true global norm and returns it.
+        if use_grad_scaler:
+            # Unscale before clipping so the clip threshold applies to true gradients.
+            scaler.unscale_(optimizer)
         if ddp:
             grad_norm = model.clip_grad_norm_(1.0)
         else:
             grad_norm = nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-        optimizer.step()
+        if use_grad_scaler:
+            scaler.step(optimizer)
+            scaler.update()
+        else:
+            optimizer.step()
         step += 1
 
         if master and step % log_every == 0:

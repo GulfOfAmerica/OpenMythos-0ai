@@ -24,7 +24,9 @@ tail -n 200 lab_audit/logs/mcp_audit.jsonl > "$OUT/audit_log_tail.jsonl" 2>/dev/
 
 {
   echo "# Docker State"
-  docker ps 2>/dev/null || sudo docker ps
+  if ! docker ps 2>/dev/null; then
+    echo "docker unavailable (not installed or not accessible without elevated privileges)"
+  fi
   echo
   ss -ltnp | grep 3000 || true
 } > "$OUT/docker_state.txt"

@@ -22,6 +22,13 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - **CI runs on Python 3.10, 3.11, 3.12, and 3.13**, while keeping pip caching
 
 ### Fixed
+- `scripts/openmythos-run` and `lab/scripts/passive-audit` no longer fail when `.venv` is missing; they fall back to the system `python3`
+- `scripts/openmythos-run` finds the repository from its own location (following symlinks) instead of assuming `~/OpenMythos-0ai`
+- `scripts/build_openmythos_model.py` warns and uses the default of 4 threads when `OPENMYTHOS_THREADS` is not a positive integer instead of crashing
+- The training script enables DataLoader `pin_memory` only when CUDA is available
+- The training script now uses `torch.amp.GradScaler` for float16 training on CUDA, matching the README; the scaler is disabled for bfloat16 and on CPU
+- Added tests for the script fixes, the build script, the dry-run local-only check, and the training flags
+
 - Casting the model with `.to(torch.bfloat16)`, `.bfloat16()`, or `.half()` no longer turns the complex
   RoPE tables into real tensors, and ACT halting weights no longer promote bfloat16 or float16 activations to
   float32, so low-precision forward passes and `generate()` work for both GQA and MLA
@@ -46,6 +53,10 @@ Versioning: [Semantic Versioning](https://semver.org/)
   use the available `mythos_1b` variant, run on CPU when CUDA is unavailable, and include missing imports
 
 ### Behavior changes
+- `scripts/build_openmythos_model.py` reports `"ok": false` when the forward smoke test fails (it already exited nonzero)
+- `lab/scripts/evidence-bundle` and `lab/scripts/dryrun-evidence-report` no longer fall back to `sudo docker ps`; when docker is unavailable they record `docker unavailable` in `docker_state.txt`
+- `lab/scripts/dryrun-evidence-report` rejects URLs that are not http/https localhost or loopback (127.0.0.0/8, `::1`) with exit code 3 before creating output or running `curl`
+
 - MCP probes that are redirected to a non-local URL now return a blocked result (with the redirect status)
   instead of following the redirect
 - MCP scan plans and active localhost scans with an invalid `ports` value now return `ok: false` and do not run

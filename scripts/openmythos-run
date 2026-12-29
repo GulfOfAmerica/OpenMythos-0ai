@@ -1,24 +1,44 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd "$HOME/OpenMythos-0ai"
-source .venv/bin/activate
+# Resolve the repository root from this script's location (scripts/..),
+# following symlinks, instead of assuming ~/OpenMythos-0ai.
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+ROOT="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
+cd "$ROOT"
+
+if [ -f .venv/bin/activate ]; then
+  # shellcheck disable=SC1091
+  source .venv/bin/activate
+  PYTHON_BIN="python"
+else
+  PYTHON_BIN="${OPENMYTHOS_PYTHON:-$(command -v python3 || command -v python || true)}"
+  if [ -z "$PYTHON_BIN" ]; then
+    echo "[!] No .venv found and no python3 on PATH" >&2
+    exit 1
+  fi
+fi
 
 case "${1:-smoke}" in
   smoke)
-    python example.py
+    "$PYTHON_BIN" example.py
     ;;
   moda)
-    python examples/moda_example.py
+    "$PYTHON_BIN" examples/moda_example.py
     ;;
   variants)
-    python examples/variants_example.py
+    "$PYTHON_BIN" examples/variants_example.py
     ;;
   test)
-    pytest -q
+    "$PYTHON_BIN" -m pytest -q
     ;;
   info)
-    python - <<'PY'
+    "$PYTHON_BIN" - <<'PY'
 import inspect
 import torch
 import open_mythos

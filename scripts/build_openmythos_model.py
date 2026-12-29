@@ -28,7 +28,28 @@ ARTIFACTS = ROOT / "artifacts"
 ARTIFACTS.mkdir(exist_ok=True)
 
 DEVICE = os.environ.get("OPENMYTHOS_DEVICE", "cpu")
-THREADS = int(os.environ.get("OPENMYTHOS_THREADS", "4"))
+DEFAULT_THREADS = 4
+
+
+def parse_threads(raw: str | None, default: int = DEFAULT_THREADS) -> int:
+    """Parse OPENMYTHOS_THREADS, falling back to the default with a warning."""
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = 0
+    if value < 1:
+        print(
+            f"WARNING: OPENMYTHOS_THREADS={raw!r} is not a positive integer; "
+            f"using {default} threads.",
+            file=sys.stderr,
+        )
+        return default
+    return value
+
+
+THREADS = parse_threads(os.environ.get("OPENMYTHOS_THREADS"))
 
 torch.set_num_threads(THREADS)
 
@@ -182,7 +203,7 @@ def main() -> int:
     torch.save(checkpoint, artifact_path)
 
     summary = {
-        "ok": True,
+        "ok": forward_ok,
         "artifact": str(artifact_path),
         "module": modname,
         "params": params,
