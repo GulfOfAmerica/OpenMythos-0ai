@@ -419,6 +419,8 @@ openmythos smoke --format markdown --output smoke-report.md --force   # overwrit
 openmythos --version
 openmythos variants
 openmythos variants --json
+openmythos variants --name mythos_10b                 # show a single variant
+openmythos variants --output variants.txt             # text output can be written to a file too
 ```
 
-`--output` will not overwrite an existing file unless `--force` is passed.
+`--output` will not overwrite an existing file unless `--force` is passed. `--output` must be a file path, not a directory. Text, JSON, and Markdown output can all be written with `--output`.

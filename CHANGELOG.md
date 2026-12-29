@@ -7,6 +7,24 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ## [Unreleased]
 
+### Added
+- **`openmythos variants --name <variant>`** shows a single pre-configured variant (for example `mythos_10b`);
+  works with `--json`, `--format markdown`, and `--output`. An unknown name is rejected by argparse (exit code 2)
+
+### Fixed
+- **`--output <file>` is now honored for text output** of `info`, `variants`, and `smoke`. Previously the text
+  report was printed to stdout and no file was written (JSON and Markdown output already wrote the file)
+- **`--output <dir>` reports that the path is a directory** (exit code 2) instead of the misleading
+  "already exists; pass --force to overwrite it" message; the check runs before the command does any work
+
+### Behavior changes
+- **`info --output`, `variants --output`, and `smoke --output` in text format now write the report to the file**
+  and print nothing to stdout, matching the JSON and Markdown formats
+- **`--output` pointing at an existing directory now exits 2 with an "is a directory" error**, even with `--force`
+
+### Changed
+- **CI caches pip downloads** (`setup-python` `cache: pip` keyed on `requirements.txt` and `pyproject.toml`)
+
 ## [0.7.0] - 2026-12-28
 
 ### Added

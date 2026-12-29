@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import inspect
+import io
 import json
 import sys
 import time
@@ -152,6 +154,10 @@ def _emit_output(
 ) -> None:
     if output_path:
         path = Path(output_path)
+        if path.is_dir():
+            raise OutputWriteError(
+                f"output path {output_path} is a directory; pass a file path"
+            )
         if path.exists() and not force:
             raise OutputWriteError(
                 f"output file {output_path} already exists; pass --force to overwrite it"
@@ -164,6 +170,23 @@ def _emit_output(
             ) from exc
     else:
         print(text, end="")
+
+
+def _check_output_target(args: argparse.Namespace) -> None:
+    """Fail early (before any work) when --output points at a directory."""
+    output_path = getattr(args, "output", None)
+    if output_path and Path(output_path).is_dir():
+        raise OutputWriteError(
+            f"output path {output_path} is a directory; pass a file path"
+        )
+
+
+def _capture_text(render) -> tuple[int, str]:
+    """Run a text renderer, capturing what it prints to stdout."""
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        rc = render()
+    return rc, buffer.getvalue()
 
 
 def _emit(args: argparse.Namespace, text: str) -> None:
@@ -206,6 +229,14 @@ def cmd_info(args: argparse.Namespace) -> int:
         _emit(args, "\n".join(lines) + "\n")
         return 0 if classes else 1
 
+    if getattr(args, "output", None):
+        rc, text = _capture_text(lambda: _print_info_text(payload, classes))
+        _emit(args, text)
+        return rc
+    return _print_info_text(payload, classes)
+
+
+def _print_info_text(payload: dict[str, Any], classes: list[tuple[str, type]]) -> int:
     print("[+] open_mythos package loaded")
     print("[+] version: " + str(payload["version"]))
     print(f"[+] package path: {payload['package_path']}")
@@ -276,6 +307,16 @@ def _validate_smoke_args(args: argparse.Namespace) -> None:
 
 def cmd_smoke(args: argparse.Namespace) -> int:
     _validate_smoke_args(args)
+    fmt = _resolve_format(args)
+    if fmt == "text" and getattr(args, "output", None):
+        _check_output_target(args)
+        rc, text = _capture_text(lambda: _run_smoke(args))
+        _emit(args, text)
+        return rc
+    return _run_smoke(args)
+
+
+def _run_smoke(args: argparse.Namespace) -> int:
     fmt = _resolve_format(args)
     structured = fmt in ("json", "markdown")
     t0 = time.perf_counter()
@@ -435,6 +476,13 @@ def _collect_variants() -> list[dict[str, Any]]:
 def cmd_variants(args: argparse.Namespace) -> int:
     """List the pre-configured model variants and their key hyperparameters."""
     rows = _collect_variants()
+    wanted = getattr(args, "name", None)
+    if wanted:
+        rows = [row for row in rows if row["name"] == wanted]
+        if not rows:
+            raise ValueError(
+                f"unknown variant {wanted!r}. Available: " + ", ".join(_VARIANT_NAMES)
+            )
     fmt = _resolve_format(args)
     if fmt == "json":
         _emit(args, json.dumps({"version": _package_version(), "variants": rows}, indent=2) + "\n")
@@ -451,6 +499,14 @@ def cmd_variants(args: argparse.Namespace) -> int:
             lines.append("| " + " | ".join(str(row.get(c, "")) for c in columns) + " |")
         _emit(args, "\n".join(lines) + "\n")
         return 0 if rows else 1
+    if getattr(args, "output", None):
+        rc, text = _capture_text(lambda: _print_variants_text(rows, columns))
+        _emit(args, text)
+        return rc
+    return _print_variants_text(rows, columns)
+
+
+def _print_variants_text(rows: list[dict[str, Any]], columns: list[str]) -> int:
     widths = {c: max(len(c), *(len(str(r.get(c, ""))) for r in rows)) for c in columns} if rows else {}
     print("  ".join(c.ljust(widths[c]) for c in columns))
     for row in rows:
@@ -490,6 +546,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_variants = sub.add_parser(
         "variants", help="List pre-configured model variants (1B to 1T) and key hyperparameters"
     )
+    p_variants.add_argument(
+        "--name",
+        default=None,
+        choices=list(_VARIANT_NAMES),
+        help="Show only one variant (for example mythos_10b)",
+    )
     _add_export_args(p_variants)
     p_variants.set_defaults(func=cmd_variants)
 
@@ -521,6 +583,7 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(["info"])
 
     try:
+        _check_output_target(args)
         return args.func(args)
     except OutputWriteError as exc:
         print("[!] openmythos: " + str(exc), file=sys.stderr)
