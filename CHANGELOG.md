@@ -16,12 +16,15 @@ Versioning: [Semantic Versioning](https://semver.org/)
   ports or port ranges, so option-like values are never passed to nmap
 
 ### Added
+- CI now also runs on Python 3.14
 - `openmythos smoke --seed <n>` seeds the smoke test for reproducible runs
 - Tests for the `open_mythos.moda` module, model and CLI validation, and lightweight documentation examples
 - README **Development** and **Contributing** sections and instructions for installing this fork from source
 - **CI runs on Python 3.10, 3.11, 3.12, and 3.13**, while keeping pip caching
 
 ### Fixed
+- `requirements.txt` now pins `torch==2.11.0` and uses the same runtime and pytest constraints as `pyproject.toml`, so installing the package and the requirements in either order no longer downloads torch twice; the CPU Docker build and training requirements use the same torch pin
+- README and CPU installation docs now recommend a single editable install in a virtual environment, explain how to reactivate it and what `requirements.txt` is for, and document optional flash-attn installation with `--no-build-isolation` and the automatic attention fallback
 - `scripts/openmythos-run` and `lab/scripts/passive-audit` no longer fail when `.venv` is missing; they fall back to the system `python3`
 - `scripts/openmythos-run` finds the repository from its own location (following symlinks) instead of assuming `~/OpenMythos-0ai`
 - `scripts/build_openmythos_model.py` warns and uses the default of 4 threads when `OPENMYTHOS_THREADS` is not a positive integer instead of crashing
