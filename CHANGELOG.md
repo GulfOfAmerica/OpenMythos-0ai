@@ -7,6 +7,8 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
 ### Added
 - **`openmythos variants --name <variant>`** shows a single pre-configured variant (for example `mythos_10b`);
   works with `--json`, `--format markdown`, and `--output`. An unknown name is rejected by argparse (exit code 2)
