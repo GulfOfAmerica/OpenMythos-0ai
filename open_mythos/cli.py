@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import os
 import inspect
 import io
 import json
@@ -50,6 +51,30 @@ def _select_model_class(name: str | None = None) -> tuple[str, type]:
                 return cls_name, cls
 
     return classes[0]
+
+
+_SMOKE_DEVICE_TYPES = ("cpu", "cuda")
+
+
+def _validate_device(requested: str) -> None:
+    """Reject device strings the smoke test cannot run on, with a clear message."""
+    try:
+        device = torch.device(requested)
+    except (RuntimeError, ValueError) as exc:
+        raise ValueError(
+            f"--device {requested!r} is not a valid device (use cpu or cuda[:N])"
+        ) from exc
+    if device.type not in _SMOKE_DEVICE_TYPES:
+        raise ValueError(
+            f"--device {requested!r} is not supported by the smoke test (use cpu or cuda[:N])"
+        )
+    if device.type == "cuda" and device.index is not None and torch.cuda.is_available():
+        count = torch.cuda.device_count()
+        if device.index >= count:
+            raise ValueError(
+                f"--device {requested!r} refers to CUDA device {device.index}, "
+                f"but only {count} CUDA device(s) are available"
+            )
 
 
 def _safe_device(requested: str, quiet: bool = False) -> torch.device:
@@ -152,7 +177,9 @@ class OutputWriteError(Exception):
 def _emit_output(
     text: str, output_path: str | None, force: bool = False
 ) -> None:
-    if output_path:
+    if output_path is not None:
+        if not output_path.strip():
+            raise OutputWriteError("--output must not be empty; pass a file path")
         path = Path(output_path)
         if path.is_dir():
             raise OutputWriteError(
@@ -175,9 +202,23 @@ def _emit_output(
 def _check_output_target(args: argparse.Namespace) -> None:
     """Fail early (before any work) when --output points at a directory."""
     output_path = getattr(args, "output", None)
-    if output_path and Path(output_path).is_dir():
+    if output_path is None:
+        return
+    if not output_path.strip():
+        raise OutputWriteError("--output must not be empty; pass a file path")
+    path = Path(output_path)
+    if path.is_dir():
         raise OutputWriteError(
             f"output path {output_path} is a directory; pass a file path"
+        )
+    parent = path.parent
+    if not parent.exists():
+        raise OutputWriteError(
+            f"cannot write output file {output_path}: directory {str(parent)} does not exist"
+        )
+    if not parent.is_dir():
+        raise OutputWriteError(
+            f"cannot write output file {output_path}: {str(parent)} is not a directory"
         )
 
 
@@ -303,10 +344,17 @@ def _validate_smoke_args(args: argparse.Namespace) -> None:
         raise ValueError(
             f"--heads ({args.heads}) must be divisible by --kv-heads ({args.kv_heads})"
         )
+    _validate_device(args.device)
+    if args.attn_type == "gqa" and (args.dim // args.heads) % 2 != 0:
+        raise ValueError(
+            f"--dim // --heads ({args.dim // args.heads}) must be even for GQA RoPE"
+        )
 
 
 def cmd_smoke(args: argparse.Namespace) -> int:
     _validate_smoke_args(args)
+    if args.seed is not None:
+        torch.manual_seed(args.seed)
     fmt = _resolve_format(args)
     if fmt == "text" and getattr(args, "output", None):
         _check_output_target(args)
@@ -569,6 +617,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_smoke.add_argument("--batch-size", type=int, default=1)
     p_smoke.add_argument("--max-new-tokens", type=int, default=8)
     p_smoke.add_argument("--attn-type", default="mla", choices=["mla", "gqa"])
+    p_smoke.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Seed the random number generator so the smoke run is reproducible",
+    )
     _add_export_args(p_smoke)
     p_smoke.set_defaults(func=cmd_smoke)
 
@@ -588,8 +642,28 @@ def main(argv: list[str] | None = None) -> int:
     except OutputWriteError as exc:
         print("[!] openmythos: " + str(exc), file=sys.stderr)
         return 2
+    except BrokenPipeError:
+        # Downstream closed the pipe (for example piping into head).
+        # Point stdout at devnull so the interpreter does not report an error on exit.
+        with contextlib.suppress(Exception):
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(devnull, sys.stdout.fileno())
+            finally:
+                os.close(devnull)
+        return 0
+    except KeyboardInterrupt:
+        print("[!] openmythos: interrupted", file=sys.stderr)
+        return 130
+    except (MemoryError, getattr(torch, "OutOfMemoryError", MemoryError)):
+        print(
+            "[!] openmythos failed: out of memory; try smaller --dim, --vocab-size, or --batch-size",
+            file=sys.stderr,
+        )
+        return 1
     except Exception as exc:
-        print(f"[!] openmythos failed: {exc}", file=sys.stderr)
+        message = str(exc).strip() or type(exc).__name__
+        print(f"[!] openmythos failed: {message}", file=sys.stderr)
         return 1
 
 
