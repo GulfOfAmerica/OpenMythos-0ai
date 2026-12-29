@@ -36,13 +36,6 @@ OpenMythos is an open-source, theoretical implementation of the Claude Mythos mo
 
 ## Installation
 
-```bash
-pip install open-mythos
-
-# or, with uv:
-# uv pip install open-mythos
-```
-
 This repository is a fork. To install it from source, including the `openmythos` command-line tool:
 
 ```bash
@@ -50,17 +43,48 @@ git clone https://github.com/GulfOfAmerica/OpenMythos-0ai.git
 cd OpenMythos-0ai
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
 python -m pip install -e .
 ```
 
-Python 3.10 or newer is required. See [`docs/local_cpu_run.md`](docs/local_cpu_run.md) for a CPU-only walkthrough.
+This installs the dependencies declared in `pyproject.toml`, including the pinned `torch==2.11.0`. Check the installation with `openmythos doctor` and `openmythos smoke --seed 0` (add `--device cuda` to use an NVIDIA GPU).
 
-To enable Flash Attention 2 in `GQAttention` (requires CUDA and build tools):
+Run `cd ~/OpenMythos-0ai && source .venv/bin/activate` (adjust the path if you cloned elsewhere) in **each new shell** before using `openmythos` or installing packages. Outside the virtual environment, `openmythos` is not on your `PATH`, and externally managed system Python installations (such as Kali's) block `pip install`. On Windows PowerShell, activate the environment with `.venv\Scripts\Activate.ps1`.
+
+[`requirements.txt`](requirements.txt) mirrors the runtime dependencies in `pyproject.toml` and adds `pytest` and `fastmcp` for testing and the optional MCP server. It is used by CI and for development; you do not need it for a normal install. It does not install the OpenMythos package itself. Because both files use the same version constraints, installing `-r requirements.txt` and `-e .` in either order installs torch only once.
+
+Python 3.10 or newer is required; CI tests Python 3.10 through 3.14. See [`docs/local_cpu_run.md`](docs/local_cpu_run.md) for a CPU-only walkthrough.
+
+The package published on PyPI (upstream) can also be installed inside an active virtual environment with `pip install open-mythos` or `uv pip install open-mythos`.
+
+### Optional: Flash Attention 2
+
+Flash Attention 2 is **optional** and is only used by `GQAttention`. If `flash-attn` is not installed, the model automatically falls back to standard PyTorch attention. The default MLA attention does not use it. Most users can skip this step.
+
+If you want to install it, first install OpenMythos (and therefore torch) as shown above. Building from source requires the CUDA toolkit (`nvcc`) matching the CUDA version your torch was built with. You can check both versions with:
 
 ```bash
-pip install open-mythos[flash]
+nvcc --version
+python -c "import torch; print(torch.__version__, torch.version.cuda)"
 ```
+
+Then, with the virtual environment still active:
+
+```bash
+python -m pip install ninja packaging psutil
+MAX_JOBS=4 pip install flash-attn --no-build-isolation
+```
+
+pip uses a prebuilt wheel when one matches your platform. Otherwise it compiles flash-attn from source, which can be slow and uses a lot of RAM. `MAX_JOBS=4` limits parallel compilation jobs; lower it if you run out of memory.
+
+According to the [upstream FlashAttention documentation](https://github.com/Dao-AILab/flash-attention), FlashAttention-2 with CUDA supports Ampere, Ada, and Hopper GPUs (for example A100, RTX 3090, RTX 4090, and H100). Blackwell GPUs (such as the RTX 50 series) are not listed among its supported GPUs; the upstream project describes its separate FlashAttention-4 implementation as optimized for Hopper and Blackwell, but OpenMythos uses FlashAttention-2. On Blackwell, skip flash-attn and use the PyTorch fallback.
+
+The `[flash]` extra is an alternative. It also requires torch and the build dependencies to be installed first, and it must be installed with `--no-build-isolation`, because flash-attn's build process imports torch:
+
+```bash
+MAX_JOBS=4 pip install -e ".[flash]" --no-build-isolation
+```
+
+For the PyPI package, the equivalent is `MAX_JOBS=4 pip install "open-mythos[flash]" --no-build-isolation`. Without `--no-build-isolation`, pip builds flash-attn in an isolated environment and fails with `ModuleNotFoundError: No module named 'torch'`.
 
 ## Usage
 
@@ -450,9 +474,11 @@ Commands: `info` (package and model metadata), `doctor` (configuration and envir
 
 ## Development
 
+Activate the virtual environment (`source .venv/bin/activate`), then install the package and the development tools:
+
 ```bash
-python -m pip install -r requirements.txt
 python -m pip install -e .
+python -m pip install -r requirements.txt
 python -m pip install pytest ruff build
 python -m pip install "tomli; python_version < '3.11'"
 
