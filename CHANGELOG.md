@@ -14,6 +14,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - **CI runs on Python 3.10, 3.11, 3.12, and 3.13**, while keeping pip caching
 
 ### Fixed
+- Test collection on Python 3.10 uses `tomli` because the standard-library `tomllib` module was added in Python 3.11
 - `openmythos doctor` reports malformed endpoint URLs and invalid ports instead of raising an error; error
   messages do not repeat parts of the malformed URL. Text and Markdown reports show an invalid timeout as "invalid"
 - `from open_mythos import *` no longer fails: the nonexistent `load_tokenizer` and `get_vocab_size`

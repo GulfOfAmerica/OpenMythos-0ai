@@ -454,6 +454,7 @@ Commands: `info` (package and model metadata), `doctor` (configuration and envir
 python -m pip install -r requirements.txt
 python -m pip install -e .
 python -m pip install pytest ruff build
+python -m pip install "tomli; python_version < '3.11'"
 
 pytest -q                                   # run the test suite
 ruff check --select E9,F63,F7,F82 open_mythos mcp tests   # lint checks used by CI

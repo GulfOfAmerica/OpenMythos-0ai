@@ -1,7 +1,12 @@
 """Round 3: --version, variants listing, and --output overwrite protection."""
 import json
-import tomllib
+import sys
 from pathlib import Path
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # Python 3.10
+    import tomli as tomllib
 
 import pytest
 
