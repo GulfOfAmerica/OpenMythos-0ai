@@ -81,6 +81,74 @@ class MythosConfig:
     dropout: float = 0.0
 
 
+def _validate_config(cfg: "MythosConfig") -> None:
+    """Reject configurations that would fail later with an opaque error.
+
+    Raises:
+        ValueError -- if a field is out of range or inconsistent with another
+    """
+    if cfg.attn_type not in ("gqa", "mla"):
+        raise ValueError(
+            f"attn_type must be 'gqa' or 'mla', got {cfg.attn_type!r}"
+        )
+
+    positive = (
+        "vocab_size",
+        "dim",
+        "n_heads",
+        "n_kv_heads",
+        "max_seq_len",
+        "max_loop_iters",
+        "n_experts",
+        "n_experts_per_tok",
+        "expert_dim",
+    )
+    for name in positive:
+        value = getattr(cfg, name)
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer, got {value!r}")
+
+    for name in ("prelude_layers", "coda_layers", "n_shared_experts", "lora_rank"):
+        value = getattr(cfg, name)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
+
+    if cfg.dim % cfg.n_heads != 0:
+        raise ValueError(
+            f"dim ({cfg.dim}) must be divisible by n_heads ({cfg.n_heads})"
+        )
+    # MLA ignores n_kv_heads; only GQA requires the heads to divide evenly.
+    if cfg.attn_type == "gqa" and cfg.n_heads % cfg.n_kv_heads != 0:
+        raise ValueError(
+            f"n_heads ({cfg.n_heads}) must be divisible by n_kv_heads ({cfg.n_kv_heads})"
+        )
+    if cfg.n_experts_per_tok > cfg.n_experts:
+        raise ValueError(
+            f"n_experts_per_tok ({cfg.n_experts_per_tok}) must be <= n_experts ({cfg.n_experts})"
+        )
+
+    if cfg.attn_type == "gqa":
+        head_dim = cfg.dim // cfg.n_heads
+        if head_dim % 2 != 0:
+            raise ValueError(
+                f"GQA head dim (dim // n_heads = {head_dim}) must be even for RoPE"
+            )
+    else:
+        for name in ("kv_lora_rank", "q_lora_rank", "qk_nope_head_dim", "v_head_dim"):
+            value = getattr(cfg, name)
+            if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer, got {value!r}")
+        rope_dim = cfg.qk_rope_head_dim
+        if not isinstance(rope_dim, int) or isinstance(rope_dim, bool) or rope_dim <= 0:
+            raise ValueError(
+                f"qk_rope_head_dim must be a positive integer, got {rope_dim!r}"
+            )
+        if rope_dim % 2 != 0:
+            raise ValueError(
+                f"qk_rope_head_dim ({rope_dim}) must be even for RoPE"
+            )
+
+
 # ---------------------------------------------------------------------------
 # RMSNorm
 # ---------------------------------------------------------------------------
@@ -932,6 +1000,7 @@ class OpenMythos(nn.Module):
             cfg -- MythosConfig specifying all architecture hyperparameters
         """
         super().__init__()
+        _validate_config(cfg)
         self.cfg = cfg
 
         self.embed = nn.Embedding(cfg.vocab_size, cfg.dim)
@@ -1016,8 +1085,25 @@ class OpenMythos(nn.Module):
         Returns:
             Logits of shape (B, T, vocab_size)
         """
+        if input_ids.ndim != 2:
+            raise ValueError(
+                f"input_ids must be a 2-D tensor of shape (batch, seq_len), got {input_ids.ndim}-D"
+            )
+        if input_ids.shape[0] == 0 or input_ids.shape[1] == 0:
+            raise ValueError(
+                f"input_ids must be non-empty, got shape {tuple(input_ids.shape)}"
+            )
+
         T = input_ids.shape[1]
         device = input_ids.device
+
+        total_len = start_pos + T
+        if start_pos < 0 or total_len > self.cfg.max_seq_len:
+            raise ValueError(
+                f"sequence positions {start_pos}..{total_len} exceed max_seq_len={self.cfg.max_seq_len}"
+            )
+        if n_loops is not None and n_loops < 1:
+            raise ValueError(f"n_loops must be >= 1, got {n_loops}")
 
         x = self.embed(input_ids)
         freqs_cis = (
@@ -1060,12 +1146,31 @@ class OpenMythos(nn.Module):
             input_ids      -- prompt token indices of shape (B, T)
             max_new_tokens -- number of tokens to generate
             n_loops        -- recurrent loop depth for each decode step
-            temperature    -- softmax temperature; lower = more greedy
-            top_k          -- restrict sampling to top-K logits (0 = disabled)
+            temperature    -- softmax temperature; lower = more greedy.
+                              0 selects greedy decoding (argmax)
+            top_k          -- restrict sampling to top-K logits (<= 0 = disabled);
+                              values above vocab_size are clamped to vocab_size
 
         Returns:
             Token indices of shape (B, T + max_new_tokens)
         """
+        if max_new_tokens < 0:
+            raise ValueError(f"max_new_tokens must be >= 0, got {max_new_tokens}")
+        if temperature < 0:
+            raise ValueError(f"temperature must be >= 0, got {temperature}")
+        if n_loops is not None and n_loops < 1:
+            raise ValueError(f"n_loops must be >= 1, got {n_loops}")
+        if input_ids.ndim != 2 or input_ids.shape[0] == 0 or input_ids.shape[1] == 0:
+            raise ValueError(
+                "input_ids must be a non-empty 2-D tensor of shape (batch, seq_len)"
+            )
+        final_len = input_ids.shape[1] + max_new_tokens
+        if final_len > self.cfg.max_seq_len:
+            raise ValueError(
+                f"prompt length {input_ids.shape[1]} + max_new_tokens {max_new_tokens} "
+                f"= {final_len} exceeds max_seq_len={self.cfg.max_seq_len}"
+            )
+
         kv_cache: dict = {}
         prompt_len = input_ids.shape[1]
         for step in range(max_new_tokens):
@@ -1078,11 +1183,19 @@ class OpenMythos(nn.Module):
             logits = self.forward(
                 cur_ids, n_loops=n_loops, kv_cache=kv_cache, start_pos=start_pos
             )
-            logits = logits[:, -1, :] / temperature
-            if top_k > 0:
-                v, _ = logits.topk(top_k)
-                logits[logits < v[:, -1:]] = float("-inf")
-            probs = F.softmax(logits, dim=-1)
-            next_tok = torch.multinomial(probs, num_samples=1)
+            logits = logits[:, -1, :]
+            if temperature == 0:
+                # Greedy decoding: always pick the most likely token.
+                next_tok = logits.argmax(dim=-1, keepdim=True)
+            else:
+                logits = logits / temperature
+                if top_k > 0:
+                    # topk() requires k <= vocab_size; clamp instead of crashing
+                    # when top_k is larger than the vocabulary.
+                    k = min(top_k, logits.shape[-1])
+                    v, _ = logits.topk(k)
+                    logits[logits < v[:, -1:]] = float("-inf")
+                probs = F.softmax(logits, dim=-1)
+                next_tok = torch.multinomial(probs, num_samples=1)
             input_ids = torch.cat([input_ids, next_tok], dim=1)
         return input_ids
