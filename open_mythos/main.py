@@ -922,7 +922,7 @@ class RecurrentBlock(nn.Module):
         B, T, D = h.shape
 
         halted = torch.zeros(B, T, device=h.device, dtype=torch.bool)
-        cumulative_p = torch.zeros(B, T, device=h.device)
+        cumulative_p = torch.zeros(B, T, device=h.device, dtype=h.dtype)
         h_out = torch.zeros_like(h)
 
         for t in range(n_loops):
@@ -947,10 +947,11 @@ class RecurrentBlock(nn.Module):
                 remainder,
                 p,
             )
-            weight = weight * still_running.float()
+            running = still_running.to(h.dtype)
+            weight = (weight * running).to(h.dtype)
             h_out = h_out + weight.unsqueeze(-1) * h
 
-            cumulative_p = cumulative_p + p * still_running.float()
+            cumulative_p = cumulative_p + p.to(h.dtype) * running
             halted = halted | (cumulative_p >= self.cfg.act_threshold)
 
             # Only short-circuit when there is no KV cache to keep consistent.
@@ -1029,6 +1030,31 @@ class OpenMythos(nn.Module):
 
         self._init_weights()
 
+    def _apply(self, fn, recurse: bool = True):
+        """
+        Apply fn to parameters and buffers, keeping RoPE tables complex.
+
+        Casting a module with .to(torch.bfloat16) or .half() converts every
+        floating buffer, including the complex64 RoPE tables, which silently
+        drops their imaginary part and breaks the rotary rotation. Device moves
+        are still applied; only dtype changes that would turn a complex table
+        into a real one are undone.
+        """
+        rope_before = {
+            name: self._buffers.get(name) for name in ("freqs_cis", "freqs_cis_mla")
+        }
+        result = super()._apply(fn, recurse)
+        for name, before in rope_before.items():
+            after = self._buffers.get(name)
+            if (
+                before is not None
+                and after is not None
+                and before.is_complex()
+                and not after.is_complex()
+            ):
+                self._buffers[name] = before.to(device=after.device)
+        return result
+
     def _init_weights(self) -> None:
         """Initialize all linear and embedding weights with N(0, 0.02)."""
         for m in self.modules():
@@ -1039,7 +1065,10 @@ class OpenMythos(nn.Module):
 
     @staticmethod
     def _causal_mask(
-        seq_len: int, device: torch.device, dtype: torch.dtype
+        seq_len: int,
+        device: torch.device,
+        dtype: torch.dtype,
+        past_len: int = 0,
     ) -> torch.Tensor:
         """
         Build an additive causal mask: 0 on and below the diagonal, -inf above.
@@ -1053,13 +1082,20 @@ class OpenMythos(nn.Module):
                        promotes attn to fp32 and then breaks the fp32-vs-bf16
                        matmul against V)
 
+        Args:
+            past_len -- number of cached prefix positions the queries may attend
+                        to; the mask then has past_len + seq_len key columns and
+                        query row i may attend to keys up to absolute position
+                        past_len + i
+
         Returns:
-            Tensor of shape (1, 1, seq_len, seq_len) broadcastable over (B, H, T, S)
+            Tensor of shape (1, 1, seq_len, past_len + seq_len) broadcastable
+            over (B, H, T, S)
         """
         mask = torch.full(
-            (1, 1, seq_len, seq_len), float("-inf"), device=device, dtype=dtype
+            (1, 1, seq_len, past_len + seq_len), float("-inf"), device=device, dtype=dtype
         )
-        return torch.triu(mask, diagonal=1)
+        return torch.triu(mask, diagonal=1 + past_len)
 
     def forward(
         self,
@@ -1109,7 +1145,20 @@ class OpenMythos(nn.Module):
         freqs_cis = (
             self.freqs_cis_mla if self.cfg.attn_type == "mla" else self.freqs_cis
         )[start_pos : start_pos + T]
-        mask = self._causal_mask(T, device, x.dtype) if T > 1 else None
+        # With a populated KV cache, a multi-token continuation attends over the
+        # cached prefix plus the new tokens, so the causal mask must be
+        # rectangular (T x (past + T)) instead of square (T x T).
+        past_len = 0
+        if kv_cache and T > 1:
+            for entry in kv_cache.values():
+                cached = entry.get("k", entry.get("c_kv"))
+                if cached is not None:
+                    past_len = cached.shape[1]
+                    break
+        if T > 1:
+            mask = self._causal_mask(T, device, x.dtype, past_len)
+        else:
+            mask = None
 
         for i, layer in enumerate(self.prelude):
             x = layer(x, freqs_cis, mask, kv_cache, cache_key=f"prelude_{i}")

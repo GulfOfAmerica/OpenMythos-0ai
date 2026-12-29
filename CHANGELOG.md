@@ -22,6 +22,11 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - **CI runs on Python 3.10, 3.11, 3.12, and 3.13**, while keeping pip caching
 
 ### Fixed
+- Casting the model with `.to(torch.bfloat16)`, `.bfloat16()`, or `.half()` no longer turns the complex
+  RoPE tables into real tensors, and ACT halting weights no longer promote bfloat16 or float16 activations to
+  float32, so low-precision forward passes and `generate()` work for both GQA and MLA
+- Multi-token continuation after a cached prefix (chunked decoding with a KV cache) no longer fails with an
+  attention mask size mismatch; the causal mask is rectangular and chunked decoding matches a full forward pass
 - MCP URL validation reports malformed URLs such as `http://[::1` as blocked instead of raising `ValueError`
 - MCP tools no longer raise on non-numeric `max_bytes`, `max_routes`, `max_assets`, `max_paths`, or `maxfail`
   arguments; they fall back to the documented defaults
