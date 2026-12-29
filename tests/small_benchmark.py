@@ -46,12 +46,11 @@ import argparse
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Deque
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 from datasets import load_dataset
+from torch import nn
 from torch.utils.data import DataLoader, Dataset
 from transformers import AutoTokenizer
 
@@ -61,7 +60,6 @@ from open_mythos.main import (
     TransformerBlock,
     precompute_rope_freqs,
 )
-
 
 # ---------------------------------------------------------------------------
 # Baseline: dense GQA + SwiGLU transformer
@@ -100,9 +98,7 @@ class BaselineTransformer(nn.Module):
 
     def _init_weights(self) -> None:
         for m in self.modules():
-            if isinstance(m, nn.Linear):
-                nn.init.normal_(m.weight, std=0.02)
-            elif isinstance(m, nn.Embedding):
+            if isinstance(m, nn.Linear) or isinstance(m, nn.Embedding):
                 nn.init.normal_(m.weight, std=0.02)
 
     @staticmethod
@@ -175,7 +171,7 @@ class Metrics:
     total_time: float = 0.0
     steps: int = 0
     first_losses: list[float] = field(default_factory=list)
-    last_losses: Deque[float] = field(default_factory=lambda: deque(maxlen=10))
+    last_losses: deque[float] = field(default_factory=lambda: deque(maxlen=10))
 
     def update(self, loss: float, tokens: int, seconds: float) -> None:
         self.total_loss += loss

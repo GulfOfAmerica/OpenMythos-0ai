@@ -1,6 +1,6 @@
 import torch
-from open_mythos.moda import MoDAConfig, MoDAModel
 
+from open_mythos.moda import MoDAConfig, MoDAModel
 
 # ---------------------------------------------------------------------------
 # Smoke test

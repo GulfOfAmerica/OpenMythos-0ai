@@ -2,7 +2,6 @@ import json
 import subprocess
 from pathlib import Path
 
-
 SCRIPT = Path("lab/scripts/active-dry-run")
 
 

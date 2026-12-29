@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import os
 import inspect
 import io
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -214,11 +214,11 @@ def _check_output_target(args: argparse.Namespace) -> None:
     parent = path.parent
     if not parent.exists():
         raise OutputWriteError(
-            f"cannot write output file {output_path}: directory {str(parent)} does not exist"
+            f"cannot write output file {output_path}: directory {parent!s} does not exist"
         )
     if not parent.is_dir():
         raise OutputWriteError(
-            f"cannot write output file {output_path}: {str(parent)} is not a directory"
+            f"cannot write output file {output_path}: {parent!s} is not a directory"
         )
 
 

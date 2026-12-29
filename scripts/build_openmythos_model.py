@@ -18,10 +18,9 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 import torch
-
 
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACTS = ROOT / "artifacts"
@@ -61,7 +60,7 @@ CANDIDATE_MODULES = [
 ]
 
 
-SMALL_CONFIG: Dict[str, Any] = {
+SMALL_CONFIG: dict[str, Any] = {
     "vocab_size": 512,
     "dim": 128,
     "hidden_dim": 256,
@@ -135,7 +134,7 @@ def make_config(MythosConfig):
     return cfg
 
 
-def config_to_dict(cfg) -> Dict[str, Any]:
+def config_to_dict(cfg) -> dict[str, Any]:
     out = {}
     for name in dir(cfg):
         if name.startswith("_"):

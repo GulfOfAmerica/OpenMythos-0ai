@@ -2,7 +2,6 @@ import json
 import subprocess
 from pathlib import Path
 
-
 LOCK = Path("lab/policies/execution_lock.json")
 ACTIVE_CONTROLS = Path("lab/policies/active_controls.json")
 FUZZ_POLICY = Path("lab/policies/bounded_fuzzing_policy.json")

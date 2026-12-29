@@ -1,6 +1,5 @@
 from pathlib import Path
 
-
 GUIDE = Path("lab/OPERATOR_GUIDE.md")
 
 

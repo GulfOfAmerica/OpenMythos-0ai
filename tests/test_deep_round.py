@@ -358,7 +358,7 @@ def test_output_file_is_utf8_without_bom(tmp_path):
 
 
 def test_smoke_cuda_unavailable_falls_back_to_cpu(monkeypatch, capsys):
-    import open_mythos.cli as cli
+    from open_mythos import cli
 
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     cli._validate_device("cuda")
@@ -400,7 +400,8 @@ def test_info_into_missing_directory_exits_2(tmp_path, capsys):
 )
 def test_cli_reports_interruption_and_memory_errors(monkeypatch, capsys, error, code, message):
     import argparse
-    import open_mythos.cli as cli
+
+    from open_mythos import cli
 
     def fail(args):
         raise error
@@ -444,7 +445,7 @@ def test_broken_pipe_exits_cleanly():
 
 def _python_blocks(path: Path):
     text = path.read_text(encoding="utf-8")
-    return re.findall(r"^" + chr(96) * 3 + r"python\n(.*?)^" + chr(96) * 3, text, re.S | re.M)
+    return re.findall(r"^" + chr(96) * 3 + r"python\n(.*?)^" + chr(96) * 3, text, re.DOTALL | re.MULTILINE)
 
 
 class _ShrinkExample(ast.NodeTransformer):

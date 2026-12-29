@@ -1,4 +1,5 @@
 import pytest
+
 from open_mythos.tokenizer import MythosTokenizer
 
 

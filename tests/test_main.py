@@ -1,11 +1,12 @@
-import torch
 import pytest
+import torch
+
 from open_mythos.main import (
     ACTHalting,
     Expert,
     GQAttention,
-    LTIInjection,
     LoRAAdapter,
+    LTIInjection,
     MLAttention,
     MoEFFN,
     MythosConfig,

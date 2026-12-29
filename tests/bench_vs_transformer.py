@@ -27,10 +27,9 @@ import gc
 import statistics
 import time
 from dataclasses import dataclass
-from typing import Optional
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 from open_mythos import MythosConfig, OpenMythos, mythos_1b
 from open_mythos.main import (
@@ -38,7 +37,6 @@ from open_mythos.main import (
     TransformerBlock,
     precompute_rope_freqs,
 )
-
 
 # ---------------------------------------------------------------------------
 # Baseline: non-looped GQA + MoE transformer
@@ -79,7 +77,7 @@ class BaselineTransformer(nn.Module):
     def forward(
         self,
         input_ids: torch.Tensor,
-        kv_cache: Optional[dict] = None,
+        kv_cache: dict | None = None,
         start_pos: int = 0,
     ) -> torch.Tensor:
         T = input_ids.shape[1]
@@ -171,7 +169,7 @@ def bench_prefill(
     batch: int,
     seq_len: int,
     device: torch.device,
-    n_loops: Optional[int] = None,
+    n_loops: int | None = None,
 ) -> tuple[float, float]:
     """Returns (median_seconds, tokens_per_sec)."""
     ids = torch.randint(0, vocab_size, (batch, seq_len), device=device)
@@ -200,7 +198,7 @@ def bench_decode(
     prompt_len: int,
     decode_steps: int,
     device: torch.device,
-    n_loops: Optional[int] = None,
+    n_loops: int | None = None,
 ) -> tuple[float, float]:
     """
     Prefill a `prompt_len` prompt, then time `decode_steps` single-token decode
@@ -392,7 +390,7 @@ def main() -> None:
     )
 
     # ---- Prefill ----
-    print_header("Prefill latency (batch={batch})".format(batch=args.batch))
+    print_header(f"Prefill latency (batch={args.batch})")
     header = f"  {'model':<26} {'seq':>6} {'sec':>10} {'tok/s':>12} {'peak MB':>10}"
     print(header)
     for seq_len in seq_lens:
@@ -455,9 +453,7 @@ def main() -> None:
 
     # ---- Depth scaling ----
     print_header(
-        "OpenMythos depth scaling (fixed seq={}, batch={})".format(
-            seq_lens[0], args.batch
-        )
+        f"OpenMythos depth scaling (fixed seq={seq_lens[0]}, batch={args.batch})"
     )
     print(f"  {'n_loops':>8} {'sec':>10} {'tok/s':>12} {'Δ vs loops=1':>14}")
     base_secs = None

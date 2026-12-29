@@ -1,17 +1,17 @@
-import os
-import sys
-import json
 import ipaddress
-import time
+import json
+import os
 import pathlib
-import subprocess
 import re
-from typing import Dict, Any, List
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from html.parser import HTMLParser
-from urllib.parse import urlparse, urljoin
-import urllib.request
-import urllib.error
+from typing import Any
+from urllib.parse import urljoin, urlparse
 
 from fastmcp import FastMCP
 
@@ -84,7 +84,7 @@ LOCAL_ALLOWED_CIDRS = [
 ]
 
 
-def audit_event(action: str, payload: Dict[str, Any]) -> None:
+def audit_event(action: str, payload: dict[str, Any]) -> None:
     """
     Append a JSONL audit event for every lab/pentest-relevant MCP action.
     """
@@ -98,7 +98,7 @@ def audit_event(action: str, payload: Dict[str, Any]) -> None:
         f.write(json.dumps(event, sort_keys=True) + "\n")
 
 
-def validate_local_target(target: str) -> Dict[str, Any]:
+def validate_local_target(target: str) -> dict[str, Any]:
     """
     Permit only localhost / loopback targets.
 
@@ -151,7 +151,7 @@ def validate_local_target(target: str) -> Dict[str, Any]:
     }
 
 
-def validate_local_url(url: str) -> Dict[str, Any]:
+def validate_local_url(url: str) -> dict[str, Any]:
     """
     Permit only HTTP(S) URLs whose hostname resolves to the local-only policy.
     """
@@ -238,7 +238,7 @@ def require_explicit_approval(approval: str) -> bool:
     return approval == "I_APPROVE_LOCAL_ONLY_SCAN"
 
 
-def run_cmd(args: List[str], timeout: int = TIMEOUT) -> Dict[str, Any]:
+def run_cmd(args: list[str], timeout: int = TIMEOUT) -> dict[str, Any]:
     """
     Safe command runner: no shell=True, fixed argv only, repo-bound.
     """
@@ -285,7 +285,7 @@ def run_cmd(args: List[str], timeout: int = TIMEOUT) -> Dict[str, Any]:
 
 
 @mcp.tool()
-def openmythos_repo_info() -> Dict[str, Any]:
+def openmythos_repo_info() -> dict[str, Any]:
     """
     Return basic repository structure and setup files.
     """
@@ -316,7 +316,7 @@ def openmythos_repo_info() -> Dict[str, Any]:
 
 
 @mcp.tool()
-def openmythos_git_status() -> Dict[str, Any]:
+def openmythos_git_status() -> dict[str, Any]:
     """
     Return git branch/status/remotes for the local OpenMythos-0ai repo.
     """
@@ -329,7 +329,7 @@ def openmythos_git_status() -> Dict[str, Any]:
 
 
 @mcp.tool()
-def openmythos_pytest(maxfail: int = 1) -> Dict[str, Any]:
+def openmythos_pytest(maxfail: int = 1) -> dict[str, Any]:
     """
     Run pytest safely against the repo.
     """
@@ -338,7 +338,7 @@ def openmythos_pytest(maxfail: int = 1) -> Dict[str, Any]:
 
 
 @mcp.tool()
-def openmythos_import_probe() -> Dict[str, Any]:
+def openmythos_import_probe() -> dict[str, Any]:
     """
     Probe common OpenMythos import paths.
     """
@@ -371,7 +371,7 @@ print(result)
 
 
 @mcp.tool()
-def openmythos_smoketest() -> Dict[str, Any]:
+def openmythos_smoketest() -> dict[str, Any]:
     """
     Try a CPU-safe OpenMythos forward pass using common package names.
 
@@ -459,7 +459,7 @@ raise SystemExit(1)
 
 
 @mcp.tool()
-def openmythos_safety_policy() -> Dict[str, Any]:
+def openmythos_safety_policy() -> dict[str, Any]:
     """
     Return the current safety posture for OpenMythos MCP.
     """
@@ -484,7 +484,7 @@ def openmythos_safety_policy() -> Dict[str, Any]:
 
 
 @mcp.tool()
-def openmythos_validate_url(url: str) -> Dict[str, Any]:
+def openmythos_validate_url(url: str) -> dict[str, Any]:
     """
     Validate whether a URL is allowed under the local-only lab policy.
     """
@@ -494,7 +494,7 @@ def openmythos_validate_url(url: str) -> Dict[str, Any]:
 
 
 @mcp.tool()
-def openmythos_validate_target(target: str) -> Dict[str, Any]:
+def openmythos_validate_target(target: str) -> dict[str, Any]:
     """
     Validate whether a target is allowed under the local-only lab policy.
     """
@@ -506,7 +506,7 @@ def openmythos_validate_target(target: str) -> Dict[str, Any]:
 _PORT_SPEC_RE = re.compile(r"^\d{1,5}(?:-\d{1,5})?(?:,\d{1,5}(?:-\d{1,5})?)*$")
 
 
-def validate_port_spec(ports: Any) -> Dict[str, Any]:
+def validate_port_spec(ports: Any) -> dict[str, Any]:
     """
     Accept only nmap-style numeric port lists such as "80", "1-1024", "22,80,443".
 
@@ -540,7 +540,7 @@ def _coerce_int(value: Any, default: int) -> int:
 
 
 @mcp.tool()
-def openmythos_lab_scan_plan(target: str = "127.0.0.1", ports: str = "1-1024") -> Dict[str, Any]:
+def openmythos_lab_scan_plan(target: str = "127.0.0.1", ports: str = "1-1024") -> dict[str, Any]:
     """
     Return a dry-run local scan plan. Does not execute nmap or any network tool.
     """
@@ -571,7 +571,7 @@ def openmythos_lab_scan_plan(target: str = "127.0.0.1", ports: str = "1-1024") -
 
 
 @mcp.tool()
-def openmythos_localhost_nmap_dryrun(target: str = "127.0.0.1", ports: str = "1-1024") -> Dict[str, Any]:
+def openmythos_localhost_nmap_dryrun(target: str = "127.0.0.1", ports: str = "1-1024") -> dict[str, Any]:
     """
     Alias for dry-run localhost scan planning. Does not execute nmap.
     """
@@ -583,7 +583,7 @@ def openmythos_localhost_nmap_active(
     target: str = "127.0.0.1",
     ports: str = "1-1024",
     approval: str = "",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Run a strictly localhost-only nmap scan.
 
@@ -671,7 +671,7 @@ def _open_local(req: urllib.request.Request, timeout: int = 10):
     return opener.open(req, timeout=timeout)
 
 
-def _http_probe(url: str, method: str = "HEAD", max_bytes: int = 4096) -> Dict[str, Any]:
+def _http_probe(url: str, method: str = "HEAD", max_bytes: int = 4096) -> dict[str, Any]:
     """
     Perform a minimal HTTP request against a validated local-only URL.
     """
@@ -793,7 +793,7 @@ def _http_probe(url: str, method: str = "HEAD", max_bytes: int = 4096) -> Dict[s
 
 
 @mcp.tool()
-def openmythos_http_head(url: str) -> Dict[str, Any]:
+def openmythos_http_head(url: str) -> dict[str, Any]:
     """
     Send a HEAD request to an allowed localhost-only URL.
     """
@@ -805,7 +805,7 @@ def openmythos_http_get_preview(
     url: str,
     approval: str = "",
     max_bytes: int = 4096,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Send a GET request to an allowed localhost-only URL and return a bounded preview.
 
@@ -831,7 +831,7 @@ def openmythos_http_get_preview(
 def openmythos_http_fingerprint(
     url: str = "http://127.0.0.1:3000",
     approval: str = "",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Passive fingerprint of an allowed localhost-only HTTP app.
 
@@ -942,7 +942,7 @@ def openmythos_http_route_discovery(
     approval: str = "",
     max_bytes: int = 32768,
     max_routes: int = 200,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     # Passive single-page route discovery.
     # No crawling, fuzzing, form submission, auth, JS execution, or mutation.
     validation = validate_local_url(url)
@@ -1116,7 +1116,7 @@ SEVERITY_ORDER = {
 }
 
 
-def normalize_severity(value: str) -> Dict[str, Any]:
+def normalize_severity(value: str) -> dict[str, Any]:
     raw = str(value or "info").strip().lower()
     if raw not in SEVERITY_ORDER:
         raw = "review"
@@ -1128,7 +1128,7 @@ def normalize_severity(value: str) -> Dict[str, Any]:
     }
 
 
-def normalize_findings(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def normalize_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     normalized = []
 
     for finding in findings:
@@ -1149,7 +1149,7 @@ def normalize_findings(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 @mcp.tool()
 def openmythos_http_security_headers(
     url: str = "http://127.0.0.1:3000",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     # Passive security-header assessment for an allowed localhost-only URL.
     # Uses HEAD only. No crawling, fuzzing, auth, form submission, or mutation.
     validation = validate_local_url(url)
@@ -1265,7 +1265,7 @@ def openmythos_http_security_headers(
 def openmythos_generate_lab_report(
     url: str = "http://127.0.0.1:3000",
     approval: str = "",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     # Generate a local read-only lab report from passive localhost-only checks.
     # Performs approved bounded GET through existing tools; no fuzzing, crawling,
     # exploitation, authentication, form submission, or mutation.
@@ -1427,7 +1427,7 @@ def _same_origin_special_url(base_url: str, path: str) -> str:
 def openmythos_fetch_robots_txt(
     url: str = "http://127.0.0.1:3000",
     approval: str = "",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     # Passive robots.txt fetch for an allowed localhost-only origin.
     validation = validate_local_url(url)
     if not validation["ok"]:
@@ -1489,7 +1489,7 @@ def openmythos_fetch_robots_txt(
 def openmythos_fetch_sitemap_xml(
     url: str = "http://127.0.0.1:3000",
     approval: str = "",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     # Passive sitemap.xml fetch for an allowed localhost-only origin.
     validation = validate_local_url(url)
     if not validation["ok"]:
@@ -1569,7 +1569,7 @@ def openmythos_http_static_asset_inventory(
     url: str = "http://127.0.0.1:3000",
     approval: str = "",
     max_assets: int = 100,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     # Passive static asset inventory for an allowed localhost-only URL.
     # Uses single-page route discovery plus HEAD requests on same-origin assets.
     # No crawling, fuzzing, JavaScript execution, exploitation, auth, or mutation.
@@ -1712,9 +1712,9 @@ def openmythos_http_static_asset_inventory(
 @mcp.tool()
 def openmythos_http_header_diff(
     base_url: str = "http://127.0.0.1:3000",
-    paths: List[str] = None,
+    paths: list[str] = None,
     max_paths: int = 25,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     # Passive response-header diff across allowed localhost-only paths.
     # Uses HEAD only. No crawling, fuzzing, auth, form submission, exploitation, or mutation.
     validation = validate_local_url(base_url)

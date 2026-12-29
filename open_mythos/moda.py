@@ -48,11 +48,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 
 @dataclass
@@ -201,7 +200,7 @@ class RotaryEmbedding(nn.Module):
         self.register_buffer("_cos", emb.cos()[None, None], persistent=False)
         self.register_buffer("_sin", emb.sin()[None, None], persistent=False)
 
-    def forward(self, seq_len: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    def forward(self, seq_len: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Return cached (cos, sin) tables for the first *seq_len* positions.
 
         Args:
@@ -384,7 +383,7 @@ class DeepSeekGate(nn.Module):
         # Optional per-expert routing bias (V3 aux-loss-free load balancing).
         # Updated outside the optimizer by monitoring expert loads — not trained
         # through the balance loss.  Initialised to zero.
-        self.bias: Optional[nn.Parameter] = (
+        self.bias: nn.Parameter | None = (
             nn.Parameter(torch.zeros(n_routed_experts, dtype=torch.float32))
             if use_bias
             else None
@@ -392,7 +391,7 @@ class DeepSeekGate(nn.Module):
 
     def forward(
         self, x: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Compute routing weights and expert indices.
 
         Args:
@@ -533,7 +532,7 @@ class DeepSeekMoE(nn.Module):
             ]
         )
 
-    def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Run the MoE layer.
 
         Args:
@@ -571,7 +570,7 @@ class DeepSeekMoE(nn.Module):
         output = (y + z).view(shape)
 
         # ---- Expert-level balance loss (DeepSeekMoE §3.3) ----------------
-        balance_loss: Optional[torch.Tensor] = None
+        balance_loss: torch.Tensor | None = None
         if self.training and self.moe_balance_alpha > 0.0:
             balance_loss = self._balance_loss(indices, scores, n_tokens)
 
@@ -740,8 +739,8 @@ class MoDAAttention(nn.Module):
     def forward(
         self,
         x: torch.Tensor,
-        depth_k_cache: List[torch.Tensor],
-        depth_v_cache: List[torch.Tensor],
+        depth_k_cache: list[torch.Tensor],
+        depth_v_cache: list[torch.Tensor],
         cos: torch.Tensor,
         sin: torch.Tensor,
     ) -> torch.Tensor:
@@ -872,11 +871,11 @@ class MoDABlock(nn.Module):
     def forward(
         self,
         x: torch.Tensor,
-        depth_k_cache: List[torch.Tensor],
-        depth_v_cache: List[torch.Tensor],
+        depth_k_cache: list[torch.Tensor],
+        depth_v_cache: list[torch.Tensor],
         cos: torch.Tensor,
         sin: torch.Tensor,
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
         """Run one MoDA + MoE transformer block.
 
         Args:
@@ -976,8 +975,8 @@ class MoDAModel(nn.Module):
     def forward(
         self,
         input_ids: torch.Tensor,
-        labels: Optional[torch.Tensor] = None,
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        labels: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Run the full MoDA + MoE language model.
 
         Args:
@@ -997,9 +996,9 @@ class MoDAModel(nn.Module):
         x = self.embed(input_ids)
         cos, sin = self.rope(T)
 
-        depth_k_cache: List[torch.Tensor] = []
-        depth_v_cache: List[torch.Tensor] = []
-        balance_losses: List[torch.Tensor] = []
+        depth_k_cache: list[torch.Tensor] = []
+        depth_v_cache: list[torch.Tensor] = []
+        balance_losses: list[torch.Tensor] = []
 
         for block in self.blocks:
             x, k_write, v_write, bal = block(x, depth_k_cache, depth_v_cache, cos, sin)
@@ -1011,7 +1010,7 @@ class MoDAModel(nn.Module):
         x = self.norm_out(x)
         logits = self.lm_head(x)
 
-        loss: Optional[torch.Tensor] = None
+        loss: torch.Tensor | None = None
         if labels is not None:
             lm_loss = F.cross_entropy(
                 logits.view(-1, self.cfg.vocab_size),

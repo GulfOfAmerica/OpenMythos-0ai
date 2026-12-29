@@ -1,7 +1,6 @@
 import json
 from pathlib import Path
 
-
 MD = Path("lab/policies/active_lab_threat_model.md")
 JSON_PATH = Path("lab/policies/active_lab_threat_model.json")
 

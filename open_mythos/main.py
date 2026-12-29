@@ -1,9 +1,8 @@
 from dataclasses import dataclass
-from typing import Optional
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 try:
     from flash_attn import flash_attn_func
@@ -282,8 +281,8 @@ class GQAttention(nn.Module):
         self,
         x: torch.Tensor,
         freqs_cis: torch.Tensor,
-        mask: Optional[torch.Tensor] = None,
-        kv_cache: Optional[dict] = None,
+        mask: torch.Tensor | None = None,
+        kv_cache: dict | None = None,
         cache_key: str = "default",
     ) -> torch.Tensor:
         """
@@ -420,8 +419,8 @@ class MLAttention(nn.Module):
         self,
         x: torch.Tensor,
         freqs_cis: torch.Tensor,
-        mask: Optional[torch.Tensor] = None,
-        kv_cache: Optional[dict] = None,
+        mask: torch.Tensor | None = None,
+        kv_cache: dict | None = None,
         cache_key: str = "default",
     ) -> torch.Tensor:
         """
@@ -682,7 +681,7 @@ class LoRAAdapter(nn.Module):
         # training max_loop_iters. Iterations beyond the trained range reuse
         # the last learned per-loop scale rather than indexing out of range.
         max_t = self.scale.num_embeddings - 1
-        t_idx = loop_t if loop_t <= max_t else max_t
+        t_idx = min(loop_t, max_t)
         s = self.scale(torch.tensor(t_idx, device=x.device))  # (rank,)
         down = self.down(x) * s  # (B, T, rank)
         return down @ self.B  # (B, T, dim)
@@ -723,8 +722,8 @@ class TransformerBlock(nn.Module):
         self,
         x: torch.Tensor,
         freqs_cis: torch.Tensor,
-        mask: Optional[torch.Tensor] = None,
-        kv_cache: Optional[dict] = None,
+        mask: torch.Tensor | None = None,
+        kv_cache: dict | None = None,
         cache_key: str = "default",
     ) -> torch.Tensor:
         """
@@ -898,9 +897,9 @@ class RecurrentBlock(nn.Module):
         h: torch.Tensor,
         e: torch.Tensor,
         freqs_cis: torch.Tensor,
-        mask: Optional[torch.Tensor] = None,
-        n_loops: Optional[int] = None,
-        kv_cache: Optional[dict] = None,
+        mask: torch.Tensor | None = None,
+        n_loops: int | None = None,
+        kv_cache: dict | None = None,
     ) -> torch.Tensor:
         """
         Run the recurrent loop for up to n_loops iterations with ACT early exit.
@@ -1058,9 +1057,7 @@ class OpenMythos(nn.Module):
     def _init_weights(self) -> None:
         """Initialize all linear and embedding weights with N(0, 0.02)."""
         for m in self.modules():
-            if isinstance(m, nn.Linear):
-                nn.init.normal_(m.weight, std=0.02)
-            elif isinstance(m, nn.Embedding):
+            if isinstance(m, nn.Linear) or isinstance(m, nn.Embedding):
                 nn.init.normal_(m.weight, std=0.02)
 
     @staticmethod
@@ -1100,8 +1097,8 @@ class OpenMythos(nn.Module):
     def forward(
         self,
         input_ids: torch.Tensor,
-        n_loops: Optional[int] = None,
-        kv_cache: Optional[dict] = None,
+        n_loops: int | None = None,
+        kv_cache: dict | None = None,
         start_pos: int = 0,
     ) -> torch.Tensor:
         """

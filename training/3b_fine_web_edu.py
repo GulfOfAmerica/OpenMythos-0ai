@@ -9,31 +9,30 @@ Multi-GPU:
     torchrun --nproc_per_node=$(python -c "import torch; print(torch.cuda.device_count())") training/3b_fine_web_edu.py
 """
 
-import os
 import math
+import os
 import time
-import torch
-import torch.nn as nn
-import torch.distributed as dist
-from loguru import logger
-from torch.distributed.fsdp import (
-    FullyShardedDataParallel as FSDP,
-    ShardingStrategy,
-    MixedPrecision,
-    FullStateDictConfig,
-    StateDictType,
-)
-from torch.distributed.fsdp.wrap import ModuleWrapPolicy
-from torch.utils.data import IterableDataset, DataLoader, get_worker_info
 from contextlib import nullcontext
 
+import torch
+import torch.distributed as dist
 from datasets import load_dataset
+from loguru import logger
+from torch import nn
+from torch.distributed.fsdp import (
+    FullStateDictConfig,
+    MixedPrecision,
+    ShardingStrategy,
+    StateDictType,
+)
+from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
+from torch.distributed.fsdp.wrap import ModuleWrapPolicy
+from torch.utils.data import DataLoader, IterableDataset, get_worker_info
 
 from open_mythos import OpenMythos
-from open_mythos.main import TransformerBlock, RecurrentBlock
-from open_mythos.variants import mythos_3b
+from open_mythos.main import RecurrentBlock, TransformerBlock
 from open_mythos.tokenizer import MythosTokenizer
-
+from open_mythos.variants import mythos_3b
 
 # ---------------------------------------------------------------------------
 # Dataset
